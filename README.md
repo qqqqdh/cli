@@ -4,7 +4,7 @@ Ollama 로컬 LLM으로 동작하는 Claude Code / Codex / Antigravity 스타일
 
 - **편의 기능**: `/` 명령 메뉴, `@` 파일 첨부, `!` 셸, `#` 메모, 권한 모드, diff 미리보기, 되돌리기, 대화 이어하기
 - **이미지 읽기**: 스크린샷·사진·다이어그램·OCR (로컬 비전 모델 자동 선택)
-- **MCP 다중 연결**: 기본으로 [REA](https://github.com/morluto/rea) 연결. 프리셋, Claude Code/Codex/agy 설정 가져오기, HTTP/SSE
+- **MCP 다중 연결**: 내장 코드 탐색 `code-nav`와 [REA](https://github.com/morluto/rea)를 필요할 때 연결합니다. 프리셋, Claude Code/Codex/agy 설정 가져오기, HTTP/SSE도 지원합니다.
 - **스킬**: `SKILL.md` 형식(Claude Code·Codex·agy 공통). 번들 스킬 + 내 스킬 + 다른 에이전트 스킬 폴더 공유
 - **🐴 Ponytail**: "게으른 시니어 개발자" 모드 ([DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT)
 
@@ -40,12 +40,16 @@ ollacode -p "질문"                # 한 번만 실행 (스크립트/파이프�
 | --- | --- |
 | Enter / Alt+Enter·Ctrl+J·줄 끝 `\` | 전송 / 줄바꿈 |
 | ↑↓ / Ctrl+R | 입력 기록 / 기록 검색 |
+| Ctrl+O | 접힌 붙여넣기의 원문 보기. Esc로 입력창에 돌아옵니다. |
+| Ctrl+G | 작성 중인 메시지의 이미지 목록에서 하나를 골라 제거 |
 | Shift+Tab | 권한 모드 전환: 매번 확인 → 편집 자동 승인 → 모두 자동(yolo) |
 | Esc | 응답 중단, 메뉴 닫기 (Esc 두 번: 입력 지우기) |
 | Ctrl+L / Ctrl+C / Ctrl+D | 화면 지우기 / 입력 지우기·두 번이면 종료 / 종료 |
 | Ctrl+A·E / Ctrl+U·K / Ctrl+W / Ctrl+←→ | 줄 처음·끝 / 앞·뒤 삭제 / 단어 삭제 / 단어 이동 |
 
 응답 중에 미리 입력한 글자는 다음 프롬프트에 그대로 남습니다. 20초 이상 걸린 작업이 끝나면 알림음이 울립니다.
+
+6줄 이상이거나 1,000자 이상인 붙여넣기는 입력창에서 한 블록으로 표시합니다. 원문 전체가 전송되며, 블록 바로 뒤에서 Backspace를 누르면 블록만 지워집니다.
 
 ## 슬래시 명령어
 
@@ -60,6 +64,7 @@ ollacode -p "질문"                # 한 번만 실행 (스크립트/파이프�
 | `/undo` | 마지막 턴의 파일 변경 되돌리기 |
 | `/status` | 모델, 컨텍스트 사용량, 토큰, MCP, 세션 정보 |
 | `/image [경로]` | 이미지 첨부 (경로 없으면 클립보드 이미지 — Win+Shift+S 캡처 후 사용) |
+| `/attachments` | 첨부 대기 중인 이미지 이름과 폴더를 확인하고 개별 제거 |
 | `/model [이름]`, `/models` | 모델 선택 창 / 목록 |
 | `/permissions`, `/yolo` | 권한 모드 설정 |
 | `/fast [on\|off\|default on\|off]` | ⚡ 빠른 모드 (저사양 PC용) |
@@ -74,6 +79,7 @@ ollacode -p "질문"                # 한 번만 실행 (스크립트/파이프�
 읽기 전용 도구는 자동 실행됩니다. 그 외에는 화살표 선택 창이 뜹니다:
 `1. 예` · `2. 이번 세션 동안 허용` · `3. 아니요, 다르게 하라고 알려주기`.
 파일 편집은 **실행 전에 색깔 diff**를 보여주고, 실행 후에는 `/undo` 로 되돌릴 수 있습니다.
+승인 창 첫 줄에서 파일명과 추가·삭제 줄 수를 확인하세요. **전체 변경 보기**에서는 방향키와 PgUp/PgDn으로 모든 변경 줄을 읽고 Esc로 같은 승인 창에 돌아옵니다.
 
 ## 🖼 이미지 읽기
 
@@ -83,6 +89,10 @@ ollacode -p "질문"                # 한 번만 실행 (스크립트/파이프�
 - `/image-reader` 스킬: OCR, 오류 스크린샷, UI 재현, 다이어그램 읽기 지침.
 
 ## MCP 서버 관리
+
+**코드 탐색 (`code-nav`)** 은 현재 프로젝트의 소스를 읽는 내장 stdio 서버입니다. 예를 들어 “Decode 함수를 어디서 호출해?”라고 물으면 Go 구문 트리에서 같은 패키지의 직접 호출을 찾을 수 있습니다. `graph_map`은 구조, `graph_ask`는 심볼 정의, `graph_callers`는 호출 위치를 반환합니다. `lsp`는 설치된 언어 서버를 통해 정의·참조·호버를 조회합니다. JS/TS용 언어 서버와 TypeScript는 `npm install`로 함께 설치됩니다. Go의 LSP 조회는 `gopls`를 사용합니다.
+
+Windows x64용 실행 파일을 함께 제공합니다. 다른 플랫폼은 Go 1.25 이상으로 첫 연결 때 포함된 소스를 실행합니다. `ollacode mcp disable code-nav`로 끄고 `ollacode mcp enable code-nav`로 다시 켤 수 있습니다.
 
 ```powershell
 ollacode mcp                                   # 상태 목록

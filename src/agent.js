@@ -449,12 +449,12 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     println(`${green('⏺')} ${bold(label)}${gray('(')}${oneLine(preview, 140)}${gray(')')}`);
 
     // File edits: compute the change first so the user can see the diff.
-    let diff = null;
+    let diff = null, editPlan;
     if (edits) {
       try {
-        const plan = await h.tool.plan(args, { cwd: this.cwd });
-        diff = renderDiff(plan.before ?? '', plan.after, { maxLines: Math.max(8, (process.stdout.rows || 40) - 14) });
-        if (plan.before === null) diff.created = true;
+        editPlan = await h.tool.plan(args, { cwd: this.cwd });
+        diff = renderDiff(editPlan.before ?? '', editPlan.after, { maxLines: Math.max(1, (process.stdout.rows || 24) - 12) });
+        diff.created = editPlan.before === null;
       } catch (e) {
         println(red(`  ⎿ 오류: ${oneLine(e.message, 200)}`));
         return `ERROR: ${e.message}`;
@@ -465,7 +465,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const auto = readOnly || mode === 'auto' || (mode === 'acceptEdits' && edits) || this.alwaysAllow.has(label);
     if (!auto) {
       const detail = diff ? diff.lines.map((l) => `    ${l}`) : [];
-      const answer = await this.ui.confirm({ label, preview, detail, edits });
+      const answer = await this.ui.confirm({ label, preview: edits ? args.path : preview, detail, edits, diff });
       if (answer.always) this.alwaysAllow.add(label);
       if (!answer.allow) {
         println(red('  ⎿ 거부됨') + (answer.reason ? gray(` — ${answer.reason}`) : ''));
@@ -480,7 +480,10 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         cwd: this.cwd,
         signal,
         fast: this.fast,
-        beforeWrite: (p, before) => this.undoStack.at(-1)?.push({ path: p, before }),
+        beforeWrite: (p, before) => {
+          if (editPlan && before !== editPlan.before) throw new Error('미리보기 이후 파일이 변경되었습니다. 다시 읽고 변경 내용을 확인하세요.');
+          this.undoStack.at(-1)?.push({ path: p, before });
+        },
       };
       if (h.kind === 'mcp') out = (await this.mcp.call(h.server, h.tool.name, args, signal)).text;
       else out = await h.tool.run(args, ctx);

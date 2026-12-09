@@ -2,7 +2,9 @@
 import { gray, red, green } from './ui.js';
 
 export function lineDiff(a, b) {
-  const A = a.split(/\r?\n/), B = b.split(/\r?\n/);
+  // Include the line ending in comparisons so empty files and a final newline count correctly.
+  const split = (s) => s.replace(/\r\n/g, '\n').match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const A = split(a), B = split(b);
   // Trim the common prefix/suffix so the DP table stays small.
   let pre = 0;
   while (pre < A.length && pre < B.length && A[pre] === B[pre]) pre++;
@@ -27,7 +29,7 @@ export function lineDiff(a, b) {
     }
   }
   A.slice(A.length - suf).forEach((l, k) => ops.push({ t: ' ', l, a: A.length - suf + k + 1, b: B.length - suf + k + 1 }));
-  return ops;
+  return ops.map((op) => ({ ...op, l: op.l.replace(/\n$/, '') }));
 }
 
 /** Colored hunks with `context` lines around changes, capped at maxLines. */
@@ -51,5 +53,5 @@ export function renderDiff(oldText, newText, { context = 2, maxLines = 40 } = {}
     else out.push(gray(`${no}   ${op.l}`));
   });
   const shown = out.length > maxLines ? [...out.slice(0, maxLines), gray(`    … ${out.length - maxLines}줄 더`)] : out;
-  return { lines: shown, added, removed };
+  return { lines: shown, fullLines: out, added, removed };
 }

@@ -1,9 +1,16 @@
 // A small terminal line editor: live completion menu, multi-line input, history,
 // bracketed paste, wide-character (Korean) aware cursor math, and arrow-key selection prompts.
 import readline from 'node:readline';
-import { cyan, gray, inverse, fitWidth, strWidth, stripAnsi, padEnd } from './ui.js';
+import { cyan, gray, fitWidth, strWidth, stripAnsi, padEnd, charWidth } from './ui.js';
 
 const MENU_ROWS = 8;
+
+function pasteParts(raw) {
+  const source = raw.replace(/\r\n?/g, '\n');
+  const count = source.split('\n').length;
+  if (count < 6 && source.length < 1000) return Array.from(source);
+  return [{ source, toString: () => `[붙여넣은 로그 · ${count}줄]` }];
+}
 
 export class Editor {
   constructor({ input = process.stdin, output = process.stdout } = {}) {
@@ -13,10 +20,11 @@ export class Editor {
     this.rowsAbove = 0; // cursor row inside the currently drawn region
     this.drawn = false;
     this.chunk = '';
+    this.paste = null;
     this.typeahead = [];
     readline.emitKeypressEvents(input);
-    input.prependListener('data', (d) => { this.chunk = String(d); });
-    input.on('keypress', (s, key) => this.handler?.(s, key ?? {}));
+    input.prependListener('data', (d) => { this.chunk = String(d); this.chunkHandled = false; });
+    input.on('keypress', (s, key) => this.dispatch(s, key ?? {}));
     input.setRawMode?.(true);
     input.resume();
     this.out.write('\x1b[?2004h'); // bracketed paste
@@ -30,6 +38,24 @@ export class Editor {
   }
 
   get cols() { return Math.max(20, this.out.columns || 80); }
+
+  dispatch(s, key) {
+    if (key.name === 'paste-end' && this.paste !== null) {
+      const source = this.paste.join('');
+      this.paste = null;
+      return this.handler?.(source, {name: 'paste'});
+    }
+    if (this.paste !== null) { this.paste.push(key.sequence ?? s ?? ''); return; }
+    if (key.name === 'paste-start') { this.paste = []; return; }
+    // Some terminals send a multiline clipboard in one unbracketed data event.
+    const bulk = this.chunk.length >= 1000 || (this.chunk.length > 2 && /[\r\n]/.test(this.chunk));
+    if (bulk && !this.chunk.includes('\x1b')) {
+      if (this.chunkHandled) return;
+      this.chunkHandled = true;
+      return this.handler?.(this.chunk, {name: 'paste'});
+    }
+    this.handler?.(s, key);
+  }
 
   /** Clears the drawn region so other output can be printed. */
   clearRegion() {
@@ -96,11 +122,20 @@ export class Editor {
       let cur = chars.length;
       let histIdx = null, draft = null;
       let menu = null, sel = 0, dismissed = null, historySearch = false;
-      let pasting = false, lastWasReturn = false, escAt = 0;
+      let escAt = 0;
 
       const text = () => chars.join('');
       const setText = (t) => { chars = Array.from(t); cur = chars.length; };
       const insert = (s) => { const a = Array.from(s); chars.splice(cur, 0, ...a); cur += a.length; };
+      const submitted = () => chars.map((part) => part.source ?? part).join('');
+      const insertPaste = (raw) => {
+        const parts = pasteParts(raw);
+        chars.splice(cur, 0, ...parts);
+        cur += parts.length;
+        histIdx = null;
+        updateMenu();
+        render();
+      };
 
       const updateMenu = () => {
         const t = text();
@@ -157,6 +192,7 @@ export class Editor {
           extra.push(gray(fitWidth(`  ↑↓ 선택 · tab 완성 · enter 실행 · esc 닫기${pos}${menu.title ? ` · ${menu.title}` : ''}`, width)));
         } else {
           for (const l of o.footer?.(text()) ?? []) extra.push(fitWidth(l, width));
+          if (chars.some((part) => part.source)) extra.push(gray(fitWidth('  Ctrl+O 원문 보기 · 블록 뒤에서 Backspace로 제거', width)));
         }
         this.draw([...lines, ...extra], cursorLine, cursorCol);
       };
@@ -173,30 +209,45 @@ export class Editor {
 
       this.handler = (s, key) => {
         const name = key.name;
-        if (name === 'paste-start') { pasting = true; return; }
-        if (name === 'paste-end') { pasting = false; updateMenu(); return render(); }
-        const pasteLike = pasting || this.chunk.length > 2;
+        if (name === 'paste') return insertPaste(s);
+        if (key.ctrl && name === 'o') {
+          const block = chars.slice(0, cur).findLast((part) => part.source) ?? chars.find((part) => part.source);
+          if (block) this.viewLines('붙여넣은 원문', block.source.split('\n'));
+          return;
+        }
+        if (key.ctrl && name === 'g' && o.onAttachments) {
+          o.onAttachments(text()).then((range) => {
+            if (range) {
+              // Mention offsets are UTF-16 positions in the displayed draft; folded pastes are single editor units.
+              let pos = 0, start = 0, end = 0;
+              for (const part of chars) {
+                if (pos < range.start) start++;
+                if (pos < range.end) end++;
+                pos += String(part).length;
+              }
+              chars.splice(start, end - start);
+              cur -= Math.max(0, Math.min(cur, end) - start);
+            }
+            updateMenu();
+            this.redraw = () => render();
+            render();
+          });
+          return;
+        }
 
         if (name === 'return' || name === 'enter') {
-          if (pasteLike) {
-            if (!(name === 'enter' && lastWasReturn)) insert('\n');
-            lastWasReturn = name === 'return';
-            return render();
-          }
-          lastWasReturn = false;
           if (key.meta || name === 'enter') { insert('\n'); updateMenu(); return render(); }
           if (menu) {
             // The token is already complete (e.g. "@file.png"): send instead of re-accepting.
             const typed = chars.slice(cur - menu.replace, cur).join('');
-            if (!menu.whole && typed === menu.items[sel].value.trimEnd()) return finish(text());
-            if (accept(true)) return finish(text());
+            if (!menu.whole && typed === menu.items[sel].value.trimEnd()) return finish(submitted());
+            if (accept(true)) return finish(submitted());
             return render();
           }
           if (chars[cur - 1] === '\\') { chars.splice(cur - 1, 1, '\n'); return render(); }
           if (text() === '?') { setText(''); return render(); }
-          return finish(text());
+          return finish(submitted());
         }
-        lastWasReturn = false;
 
         if (key.ctrl && name === 'c') {
           if (chars.length) { setText(''); historySearch = false; updateMenu(); return render(); }
@@ -220,25 +271,21 @@ export class Editor {
             sel = (sel + (name === 'up' ? n - 1 : 1)) % n;
             return render();
           }
-          const lines = text().split('\n');
-          const curLine = chars.slice(0, cur).join('').split('\n').length - 1;
-          if (lines.length > 1 && ((name === 'up' && curLine > 0) || (name === 'down' && curLine < lines.length - 1))) {
-            const col = Array.from(chars.slice(0, cur).join('').split('\n').at(-1)).length;
-            const target = curLine + (name === 'up' ? -1 : 1);
-            let idx = 0;
-            for (let i = 0; i < target; i++) idx += Array.from(lines[i]).length + 1;
-            cur = idx + Math.min(col, Array.from(lines[target]).length);
+          const start = lineStart(chars, cur), end = lineEnd(chars, cur);
+          if ((name === 'up' && start > 0) || (name === 'down' && end < chars.length)) {
+            const next = name === 'up' ? lineStart(chars, start - 1) : end + 1;
+            cur = Math.min(next + cur - start, lineEnd(chars, next));
             return render();
           }
           if (!o.history.length) return;
           if (name === 'up') {
-            if (histIdx === null) { draft = text(); histIdx = o.history.length; }
+            if (histIdx === null) { draft = chars.slice(); histIdx = o.history.length; }
             if (histIdx > 0) histIdx--;
             setText(o.history[histIdx]);
           } else {
             if (histIdx === null) return;
             histIdx++;
-            if (histIdx >= o.history.length) { histIdx = null; setText(draft ?? ''); } else setText(o.history[histIdx]);
+            if (histIdx >= o.history.length) { histIdx = null; chars = draft; cur = chars.length; } else setText(o.history[histIdx]);
           }
           dismissed = text();
           menu = null;
@@ -268,11 +315,61 @@ export class Editor {
         }
         if (changed) {
           histIdx = null;
-          if (!pasting) { updateMenu(); render(); }
+          updateMenu(); render();
         }
       };
 
       updateMenu();
+      render();
+    });
+  }
+
+  /** Paged, wrapped view. Returning restores the active prompt and cursor. */
+  viewLines(title, lines) {
+    const previousHandler = this.handler, previousRedraw = this.redraw;
+    this.clearRegion();
+    return new Promise((resolve) => {
+      let offset = 0, rows = [], page = 1, lastWidth = 0;
+      const render = () => {
+        const width = this.cols - 1;
+        if (lastWidth !== width) {
+          rows = [];
+          for (const line of lines) {
+            let row = '', used = 0;
+            for (const ch of stripAnsi(line).replace(/\t/g, '    ').replace(/[\x00-\x1f\x7f]/g, '')) {
+              const size = charWidth(ch.codePointAt(0));
+              if (used + size > width) { rows.push(row); row = ''; used = 0; }
+              row += ch; used += size;
+            }
+            rows.push(row);
+          }
+          lastWidth = width;
+        }
+        page = Math.max(1, (this.out.rows || 24) - 3);
+        offset = Math.max(0, Math.min(offset, rows.length - page));
+        this.draw([fitWidth(title, width), ...rows.slice(offset, offset + page),
+          gray(fitWidth(`${offset + 1}–${Math.min(rows.length, offset + page)}/${rows.length} · ↑↓ PgUp/PgDn · Esc 돌아가기`, width))]);
+      };
+      this.handler = (_, key) => {
+        switch (key.name) {
+          case 'up': offset--; break;
+          case 'down': offset++; break;
+          case 'pageup': offset -= page; break;
+          case 'pagedown': offset += page; break;
+          case 'home': offset = 0; break;
+          case 'end': offset = rows.length; break;
+          case 'escape': case 'return': case 'q':
+            this.clearRegion();
+            this.handler = previousHandler;
+            this.redraw = previousRedraw;
+            previousRedraw?.();
+            resolve();
+            return;
+          default: return;
+        }
+        render();
+      };
+      this.redraw = render;
       render();
     });
   }
@@ -287,7 +384,7 @@ export class Editor {
       let sel = initial;
       const render = () => {
         const w = this.cols - 1;
-        const lines = [...detail.map((l) => fitWidth(l, w)), fitWidth(title, w)];
+        const lines = [fitWidth(title, w), ...detail.map((l) => fitWidth(l, w))];
         items.forEach((it, i) => {
           const label = `${i + 1}. ${it.label}`;
           lines.push(fitWidth(i === sel ? cyan(`❯ ${label}`) : `  ${label}`, w) + (it.hint ? gray(` ${it.hint}`) : ''));
@@ -303,6 +400,7 @@ export class Editor {
         resolve(i);
       };
       this.handler = (s, key) => {
+        if (key.name === 'paste') return;
         if (key.name === 'up') { sel = (sel + items.length - 1) % items.length; return render(); }
         if (key.name === 'down' || key.name === 'tab') { sel = (sel + 1) % items.length; return render(); }
         if (key.name === 'return') return done(sel);
@@ -320,6 +418,7 @@ export class Editor {
    */
   watch(onAbort) {
     this.handler = (s, key) => {
+      if (key.name === 'paste') { this.typeahead.push(...pasteParts(s)); return; }
       if (key.name === 'escape' || (key.ctrl && key.name === 'c')) return onAbort();
       if (key.name === 'backspace') { this.typeahead.pop(); return; }
       if (s && !key.ctrl && !key.meta && /^[^\x00-\x1f\x7f]+$/u.test(s)) this.typeahead.push(...Array.from(s));

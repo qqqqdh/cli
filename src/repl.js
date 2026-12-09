@@ -302,7 +302,8 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     await withAbort((signal) => agent.run(text, signal, { images }));
     session.messages = agent.messages;
     session.model = config.model;
-    try { saveSession(session); } catch {}
+    try { saveSession(session); }
+    catch (err) { println(yellow(`대화를 저장하지 못했습니다. /export로 현재 대화를 보관할 수 있습니다. (${err.message})`)); }
     if (Date.now() - started > 20_000 && config.notify !== false) process.stdout.write('\x07');
     println();
     // While the user reads and types, pre-process the conversation up to the next question.

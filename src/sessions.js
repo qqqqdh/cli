@@ -11,6 +11,28 @@ export function newSession(cwd, model) {
   return { id: randomUUID().slice(0, 8), cwd, model, created: now, updated: now, title: '', messages: [] };
 }
 
+function readSnapshot(file, id) {
+  let session;
+  try {
+    session = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT' || err instanceof SyntaxError) return null;
+    throw err;
+  }
+  if (session?.id !== id || typeof session.updated !== 'string' || !Array.isArray(session.messages)) return null;
+  return session;
+}
+
+function writeSnapshot(file, session) {
+  const staged = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(staged, JSON.stringify(session), { flag: 'wx', mode: 0o600, flush: true });
+    fs.renameSync(staged, file);
+  } finally {
+    fs.rmSync(staged, { force: true });
+  }
+}
+
 export function saveSession(session) {
   const userMsgs = session.messages.filter((m) => m.role === 'user');
   if (!userMsgs.length) return;
@@ -19,16 +41,27 @@ export function saveSession(session) {
   fs.mkdirSync(SESSIONS_DIR, { recursive: true });
   // Images are large and already on disk; keep only text in the saved transcript.
   const messages = session.messages.slice(1).map(({ images, ...m }) => (images ? { ...m, content: `${m.content}\n[이미지 ${images.length}개]` } : m));
-  fs.writeFileSync(path.join(SESSIONS_DIR, `${session.id}.json`), JSON.stringify({ ...session, messages }));
+  const file = path.join(SESSIONS_DIR, `${session.id}.json`);
+  const previous = readSnapshot(file, session.id);
+  if (previous) writeSnapshot(file + '.previous', previous);
+  writeSnapshot(file, { ...session, messages });
 }
 
 /** Newest first; sessions from `cwd` come before others. */
 export function listSessions(cwd, limit = 30) {
   let files;
-  try { files = fs.readdirSync(SESSIONS_DIR).filter((f) => f.endsWith('.json')); } catch { return []; }
-  const sessions = files
-    .map((f) => {
-      try { return JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, f), 'utf8')); } catch { return null; }
+  try { files = fs.readdirSync(SESSIONS_DIR); } catch { return []; }
+  const names = new Set(files.filter((f) => /\.json(?:\.previous)?$/.test(f)).map((f) => f.replace(/\.previous$/, '')));
+  const sessions = [...names]
+    .map((name) => {
+      const id = path.basename(name, '.json');
+      for (const candidate of [name, name + '.previous']) {
+        try {
+          const session = readSnapshot(path.join(SESSIONS_DIR, candidate), id);
+          if (session) return session;
+        } catch { /* Try the other snapshot if this one is unreadable. */ }
+      }
+      return null;
     })
     .filter(Boolean)
     .sort((a, b) => b.updated.localeCompare(a.updated));

@@ -158,7 +158,7 @@ export class McpManager {
   /** Restarts the idle timer; lazy servers are stopped after a quiet period to free memory. */
   touch(name) {
     const entry = this.servers.get(name);
-    if (!entry || !this.idleMs || entry.config.essential) return;
+    if (!entry || entry.activeCalls || !this.idleMs || entry.config.essential) return;
     clearTimeout(entry.timer);
     entry.timer = setTimeout(() => this.stop(name), this.idleMs);
     entry.timer.unref?.();
@@ -278,17 +278,20 @@ export class McpManager {
     return this.enabled().filter(([, s]) => !s.tools.length).map(([n]) => n);
   }
 
-  async call(server, toolName, args, signal) {
+  async call(server, toolName, args, signal, onprogress) {
     await this.ensure(server);
     const s = this.servers.get(server);
+    s.activeCalls = (s.activeCalls ?? 0) + 1;
+    clearTimeout(s.timer);
     try {
       const result = await s.client.callTool(
         { name: toolName, arguments: args ?? {} },
         undefined,
-        { signal, timeout: CALL_TIMEOUT_MS, resetTimeoutOnProgress: true },
+        { signal, onprogress, timeout: CALL_TIMEOUT_MS, resetTimeoutOnProgress: true },
       );
       return formatResult(result);
     } finally {
+      s.activeCalls--;
       this.touch(server);
     }
   }

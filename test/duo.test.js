@@ -10,37 +10,42 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { runDuo } from '../src/duo.js';
 import { invocation } from '../src/providers.js';
 
-test('Duo hands the actual plan and implementation to the next role', async () => {
+test('Duo hands the actual plan and implementation to the next role', async (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-handoff-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const calls = [];
   const run = async (provider, options) => {
     calls.push({ provider, ...options });
-    return { text: 'report-' + calls.length };
+    if (options.access === 'edit') fs.writeFileSync(path.join(cwd, provider + '.txt'), 'work');
+    return { text: 'report-' + calls.length + '\n' + (calls.length >= 4 ? 'VERDICT: APPROVED' : 'DUO_STATUS: OK') };
   };
-  const result = await runDuo('duo_sprint', { goal: 'Add a parser', reviewer: 'claude' }, { cwd: '/work', run });
+  const result = await runDuo('duo_sprint', { goal: 'Add a parser', reviewer: 'claude' }, { cwd, run });
   assert.deepEqual(calls.map((c) => [c.provider, c.access]), [
-    ['antigravity', 'read'], ['claude', 'read'], ['antigravity', 'edit'], ['claude', 'edit'],
+    ['antigravity', 'read'], ['claude', 'read'], ['antigravity', 'edit'], ['claude', 'edit'], ['antigravity', 'read'],
   ]);
   for (const [i, call] of calls.entries()) {
-    assert.equal(call.cwd, '/work');
+    assert.equal(call.cwd, cwd);
     assert.match(call.prompt, /Add a parser/);
     for (let j = 1; j <= i; j++) assert.ok(call.prompt.includes('report-' + j));
   }
-  assert.match(result, /report-4/);
+  assert.match(result, /report-5/);
   calls.length = 0;
   await runDuo('duo_plan', { goal: 'Plan only' }, { run });
   assert.deepEqual(calls.map((c) => [c.provider, c.access]), [['antigravity', 'read'], ['codex', 'read']]);
 });
 
-test('Duo stops after a failed or cancelled stage and rejects duplicate roles', async () => {
+test('Duo stops after a failed or cancelled stage and rejects duplicate roles', async (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-error-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   let count = 0;
   const run = async () => {
     if (++count === 3) throw new Error('login required');
-    return { text: 'ok' };
+    return { text: 'DUO_STATUS: OK' };
   };
-  await assert.rejects(runDuo('duo_sprint', { goal: 'task' }, { run }), /담당 구현.*login required[\s\S]*부분 변경/);
+  await assert.rejects(runDuo('duo_sprint', { goal: 'task' }, { run, cwd }), /담당 구현.*login required[\s\S]*부분 변경/);
   assert.equal(count, 3);
   await assert.rejects(runDuo('duo_sprint', { goal: 'task' }, {
-    run: async () => ({ text: 'DUO_BLOCKED: workspace unavailable' }),
+    run: async () => ({ text: '**DUO_BLOCKED**: workspace unavailable' }),
   }), /workspace unavailable/);
   await assert.rejects(runDuo('duo_sprint', { goal: 'task', architect: 'codex' }, { run }), /서로 다른/);
   const ac = new AbortController();
@@ -103,4 +108,49 @@ process.stdin.setEncoding('utf8').on('data', (s) => { input += s; }).on('end', (
     cwd: root, env, encoding: 'utf8', input: 'Read sample.txt', timeout: 15000,
   });
   assert.match(output, /observed[^\n]*marker-42/);
+});
+
+
+test('a reviewer who makes no change uses four stages, and an unverified sprint fails', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-verify-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, 'README.md');
+  fs.writeFileSync(file, 'v1');
+  async function sprint({ edit, verdict }) {
+    let calls = 0;
+    const run = async () => {
+      calls++;
+      if (calls === 3 && edit) fs.writeFileSync(file, 'v2');
+      if (calls === 4) { fs.writeFileSync(file, fs.readFileSync(file)); return { text: verdict }; }
+      return { text: 'DUO_STATUS: OK' };
+    };
+    await runDuo('duo_sprint', { goal: 'Update the README' }, { cwd, run });
+    return calls;
+  }
+  assert.equal(await sprint({ edit: true, verdict: 'VERDICT: APPROVED' }), 4);
+  await assert.rejects(sprint({ edit: false, verdict: 'VERDICT: APPROVED' }), /작업 폴더의 변경/);
+  await assert.rejects(sprint({ edit: false, verdict: '**DUO_BLOCKED**: missing output' }), /missing output/);
+  await assert.rejects(sprint({ edit: false, verdict: 'VERDICT: ALREADY_SATISFIED' }), /검증 결과/);
+  assert.equal(await sprint({ edit: false, verdict: 'CHECK: README.md contains v2\nVERDICT: ALREADY_SATISFIED' }), 4);
+});
+
+test('a rejection of the final edits propagates as an incomplete sprint', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-final-review-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  let count = 0;
+  const run = async (provider, options) => {
+    count++;
+    if (count === 4) {
+      fs.writeFileSync(path.join(cwd, 'review.txt'), 'pending');
+      return { text: 'VERDICT: APPROVED' };
+    }
+    if (count === 5) {
+      assert.equal(options.access, 'read');
+      assert.match(options.prompt, /review\.txt/);
+      return { text: 'Checks failed\nVERDICT: CHANGES_REQUESTED' };
+    }
+    return { text: 'DUO_STATUS: OK' };
+  };
+  await assert.rejects(runDuo('duo_sprint', { goal: 'Verify edits' }, { cwd, run }), /최종 교차 리뷰[\s\S]*CHANGES_REQUESTED[\s\S]*부분 변경/);
+  assert.equal(count, 5);
 });

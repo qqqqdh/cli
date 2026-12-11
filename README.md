@@ -45,7 +45,7 @@ ollacode --provider antigravity
 /duo sprint CSV 가져오기에 빈 행 처리를 구현하고 테스트해줘
 ```
 
-`duo_plan`은 Antigravity가 설계와 분담안을 만들고 Codex가 검토합니다. `duo_sprint`는 그 계획에 따라 같은 작업 폴더에서 두 CLI가 순서대로 구현하고 교차 리뷰합니다. 수정 도중 중단하면 이미 적용된 변경은 작업 폴더에 남습니다. 결과에서 각 단계의 보고와 실행한 테스트를 확인하세요. Duo가 직접 편집한 파일은 Git diff로 확인하세요. Ollacode의 `/undo`는 Ollacode 자체 편집 도구에 적용됩니다.
+`duo_plan`은 Antigravity가 설계와 분담안을 만들고 Codex가 검토합니다. `duo_sprint`는 그 계획에 따라 같은 작업 폴더에서 두 CLI가 순서대로 구현하고 교차 리뷰합니다. 두 번째 CLI가 파일을 변경하면 첫 번째 CLI가 해당 변경을 읽기 전용으로 다시 검토합니다. 명시적 승인과 디스크 변경을 확인하며, 수정이 필요 없을 때는 기존 상태를 검증한 결과가 필요합니다. 수정 도중 중단하면 이미 적용된 변경은 작업 폴더에 남습니다. 결과에서 각 단계의 보고와 실행한 테스트를 확인하세요. Duo가 직접 편집한 파일은 Git diff로 확인하세요. Ollacode의 `/undo`는 Ollacode 자체 편집 도구에 적용됩니다.
 
 MCP 호출 인수 `architect`와 `reviewer`에 `antigravity`, `codex`, `claude` 중 서로 다른 두 이름을 넣어 역할을 바꿀 수 있습니다. 다른 MCP 클라이언트에서는 다음 stdio 설정의 두 경로를 자신의 설치 경로와 작업 폴더로 바꾸세요.
 

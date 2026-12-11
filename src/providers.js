@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { readOnlyCodexArgs } from './readOnlyCodex.js';
 import { CONFIG_DIR } from './config.js';
 
 const binaries = { codex: 'codex', claude: 'claude', antigravity: 'agy' };
@@ -80,6 +81,9 @@ export async function runCli(provider, { prompt, model, cwd, access = 'model', s
   const timeout = AbortSignal.timeout(180_000);
   signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   signal.throwIfAborted();
+  if (provider === 'codex' && access === 'read') {
+    args.splice(1, 0, ...await readOnlyCodexArgs(command, prefix, cwd, signal));
+  }
   // agy's background service can keep its working directory open on Windows.
   if (access === 'model') {
     cwd = path.join(CONFIG_DIR, 'provider-workspaces', provider);

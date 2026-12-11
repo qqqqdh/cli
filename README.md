@@ -201,6 +201,8 @@ ollacode mcp disable rea / enable rea / remove fs / get rea
 
 `permissionMode`: `ask` | `acceptEdits` | `auto`. 데이터 위치: `~/.ollacode/` (sessions, history.jsonl, images, AGENTS.md).
 
+요청 하나의 모델 응답 한도는 기본 30라운드입니다. 모델이 한 응답에서 도구를 여러 개 호출해도 한 라운드로 셉니다. 실행할 때 `ollacode --max-turns 60`으로 조정하거나 `.ollacode/config.json`에 `"maxTurns": 60`을 설정할 수 있습니다. 잘못된 도구 호출이나 같은 MCP 조회만 3라운드 연속 반복하면 조기에 멈춥니다. 한도에 도달한 대화는 `계속`을 입력해 이어갈 수 있습니다. 비대화형 실행(`-p`)은 두 중단 사유 모두 종료 코드 2를 반환합니다.
+
 ## 긴 대화와 도구 출력의 자동 요약
 
 예상 입력이 컨텍스트의 75%에 닿으면 다음 답변을 요청하기 전에 이전 대화를 요약합니다. 도구 설명도 입력 크기에 포함하며, 최근 대화와 현재 질문은 우선 보존합니다. 한 질문에서 도구를 여러 번 썼다면 마지막 호출과 그 결과를 함께 유지합니다.

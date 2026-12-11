@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chatStream, modelCapabilities, OllamaError, ollamaFetch } from './ollama.js';
 import { cliChat } from './providers.js';
 import { builtinTools, routerTools } from './tools.js';
+import { parseToolCall, toolInputError } from './toolCalls.js';
 import { skillTools, parseFrontmatter } from './skills.js';
 import { imageTool, describeImages, readImageBase64, noVisionModelMessage } from './images.js';
 import { MarkdownStream, ThinkingStream } from './markdown.js';
@@ -159,7 +160,7 @@ export class Agent {
     if (fast) {
       s.base = `You are ollacode, a CLI coding agent. Work dir: ${this.cwd} (${process.platform}, shell: ${shell}).
 Use tools to read files before editing; never guess file contents. Be brief. Reply in the user's language.`;
-      s.mcp = servers.length ? `MCP servers (start on first use): ${servers.map((n) => `${n} (${this.serverAbout(n)})`).join(', ')}. Find tools with mcp_search_tools, then mcp_get_tool_schema, then mcp_call_tool.` : '';
+      s.mcp = servers.length ? `Use list_dir, read_file and write_file directly for project files. MCP servers (start on first use): ${servers.map((n) => `${n} (${this.serverAbout(n)})`).join(', ')}. For external tools, search by query, get the schema, then call by name.` : '';
       s.skills = this.skillsLine();
       s.rules = '';
     } else {
@@ -172,7 +173,7 @@ You help the user with software engineering and reverse-engineering tasks by cal
 - Date: ${new Date().toISOString().slice(0, 10)}`;
       s.mcp = servers.length ? `# MCP servers
 ${servers.map((n) => `- ${n}: ${this.serverAbout(n)}`).join('\n')}
-Servers start automatically on first use. Discover their tools with mcp_search_tools, read a tool's schema with mcp_get_tool_schema, then call it with mcp_call_tool.${servers.includes('rea') ? `
+Use list_dir, read_file and write_file directly for project files. For external tools, search with mcp_search_tools({"query":"keywords"}), read the schema with mcp_get_tool_schema, then call mcp_call_tool with the target name and arguments.${servers.includes('rea') ? `
 REA (Reverse Engineer Anything) inspects native binaries, JavaScript/Electron apps, .NET assemblies, APKs,
 websites and more without source code. Load the "reverse-engineer" skill before reverse-engineering work.
 Pass absolute paths. Report evidence and unknowns REA returns; do not invent findings.` : ''}` : '';
@@ -417,6 +418,13 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     this.undoStack.push([]);
     const { defs, handlers } = this.snapshot.tools;
     let tools = defs;
+    const discoveries = new Set();
+    let stalledRounds = 0;
+    const stop = (reason, message) => {
+      this.messages.push({ role: 'assistant', content: message });
+      println(yellow('⚠ ' + message));
+      return { stopped: reason };
+    };
 
     for (let turn = 0; turn < this.config.maxTurns; turn++) {
       let content = '', toolCalls = [], stats;
@@ -484,7 +492,8 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       }
 
       const assistant = { role: 'assistant', content };
-      if (toolCalls.length) assistant.tool_calls = toolCalls;
+      const batch = toolCalls.map(parseToolCall);
+      if (batch.length) assistant.tool_calls = batch.map(item => item.call);
       this.messages.push(assistant);
 
       if (!toolCalls.length) {
@@ -498,16 +507,34 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         return;
       }
 
-      for (const call of toolCalls) {
+      let progressed = false;
+      for (const { call, error } of batch) {
         if (signal.aborted) return;
-        const name = call.function?.name;
-        let args = call.function?.arguments ?? {};
-        if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
-        const result = await this.executeTool(name, args, handlers, signal);
+        const { name, arguments: args } = call.function;
+        const invalid = error || toolInputError(name, args, handlers, this.mcp);
+        let result;
+        if (invalid) {
+          result = 'ERROR: ' + invalid;
+          println(yellow(`  ⎿ ${name} 호출 오류: ${invalid}`));
+        } else {
+          result = await this.executeTool(name, args, handlers, signal);
+          if (name === 'mcp_search_tools' || name === 'mcp_get_tool_schema') {
+            const key = JSON.stringify([name, args.query ?? args.name, args.limit, result]);
+            if (!discoveries.has(key)) progressed = true;
+            discoveries.add(key);
+          } else {
+            progressed = true;
+            discoveries.clear();
+          }
+        }
         this.messages.push({ role: 'tool', tool_name: name, content: String(result ?? '') });
       }
+      stalledRounds = progressed ? 0 : stalledRounds + 1;
+      if (stalledRounds >= 3) {
+        return stop('stalled', `도구 호출 오류 또는 동일한 MCP 조회 결과가 3라운드 연속 반복되어 요청을 중단했습니다 (${turn + 1}/${this.config.maxTurns}라운드). 마지막 도구: ${batch.at(-1).call.function.name}.`);
+      }
     }
-    println(yellow(`⚠ 최대 턴 수(${this.config.maxTurns})에 도달했습니다.`));
+    return stop('limit', `요청당 모델 응답 한도(${this.config.maxTurns}라운드)에 도달해 작업을 멈췄습니다. 대화형 모드에서는 “계속”을 입력해 이어갈 수 있습니다.`);
   }
 
   async executeTool(name, args, handlers, signal) {

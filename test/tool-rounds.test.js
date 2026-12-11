@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { Agent } from '../src/agent.js';
+import { DEFAULT_CONFIG } from '../src/config.js';
+
+const tool = (name, args) => ({ function: { name, arguments: args } });
+
+async function fixture(t, next, maxTurns = 30) {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'ollacode-rounds-'));
+  t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+  const calls = { model: 0, search: 0, resolve: 0, confirm: 0 };
+  const agent = new Agent({ cwd, mcpServers: ['catalog'],
+    config: { ...DEFAULT_CONFIG, maxTurns, showStats: false },
+    skills: { list: () => [], suggest: () => [] },
+    mcp: { directTools: () => [], relevantTo: () => [], uncatalogued: () => [],
+      search: () => { calls.search++; return [{ server: 'catalog', tool: { name: 'lookup', description: 'Look up records.' } }]; },
+      resolve: () => { calls.resolve++; return null; } },
+    ui: { confirm: async () => { calls.confirm++; return { allow: true }; } } });
+  agent.chat = async function* ({ messages }) { yield { done: true, message: next(++calls.model, messages) }; };
+  return { agent, calls, cwd, run: text => agent.run(text, new AbortController().signal) };
+}
+
+test('alternating empty MCP targets and directory-shaped searches stop after three bad rounds', async t => {
+  const f = await fixture(t, n => ({ tool_calls: [n % 2 ? tool('mcp_call_tool', {}) : tool('mcp_search_tools', { dir: '.' })] }));
+  const status = await f.run('build a website');
+  assert.equal(status?.stopped, 'stalled');
+  assert.deepEqual(f.calls, { model: 3, search: 0, resolve: 0, confirm: 0 });
+  const results = f.agent.messages.filter(m => m.role === 'tool');
+  assert.match(results[0].content, /name/);
+  assert.match(results[1].content, /query[\s\S]*list_dir/);
+  assert.match(f.agent.lastAssistantText(), /3/);
+});
+
+test('a malformed call never executes and the model can repair it before the limit', async t => {
+  const f = await fixture(t, (n, messages) => {
+    if (n === 1) return { tool_calls: [tool(undefined, {}), tool('write_file', '{"path":')] };
+    if (n === 2) {
+      for (const c of messages.findLast(m => m.tool_calls).tool_calls) {
+        assert.equal(typeof c.function.name, 'string');
+        assert.equal(typeof c.function.arguments, 'object');
+      }
+      return { tool_calls: [tool('list_dir', '{"path":"."}')] };
+    }
+    return { content: 'done' };
+  });
+  await f.run('list project files');
+  assert.equal(f.agent.lastAssistantText(), 'done');
+  assert.equal(f.calls.confirm, 0);
+});
+
+test('identical MCP discoveries between invalid calls cannot keep a request alive', async t => {
+  const f = await fixture(t, n => ({ tool_calls: [n % 2 ? tool('mcp_search_tools', { query: 'lookup' }) : tool('mcp_call_tool', {})] }));
+  assert.equal((await f.run('find a tool'))?.stopped, 'stalled');
+  assert.equal(f.calls.model, 4);
+});
+
+test('missing write content cannot overwrite an existing file, and an explicit empty string is valid', async t => {
+  const f = await fixture(t, n => n === 1 ? { tool_calls: [tool('write_file', { path: 'notes.txt' })] } : { content: 'done' });
+  await fs.writeFile(path.join(f.cwd, 'notes.txt'), 'keep');
+  await f.run('edit notes');
+  assert.equal(await fs.readFile(path.join(f.cwd, 'notes.txt'), 'utf8'), 'keep');
+  assert.equal(f.calls.confirm, 0);
+  assert.match(f.agent.messages.find(m => m.role === 'tool').content, /requires "content"/);
+  f.agent.chat = async function* ({messages}) { yield {done: true, message: messages.at(-1).role === 'tool'
+    ? { content: 'done' } : { tool_calls: [tool('write_file', { path: 'notes.txt', content: '' })] } }; };
+  await f.run('empty notes');
+  assert.equal(await fs.readFile(path.join(f.cwd, 'notes.txt'), 'utf8'), '');
+  assert.equal(f.calls.confirm, 1);
+});
+
+test('useful tool calls in a batch make progress, the budget is per request, and the last round can finish', async t => {
+  const f = await fixture(t, n => n === 7 ? { content: 'done' } : { tool_calls: [
+    tool('mcp_search_tools', { dir: '.' }), tool('list_dir', {})] }, 6);
+  assert.equal((await f.run('long task'))?.stopped, 'limit');
+  assert.equal(f.calls.model, 6);
+  await f.run('계속');
+  assert.equal(f.agent.lastAssistantText(), 'done');
+  assert.equal(f.calls.model, 7);
+});
+
+test('print mode honors its round budget, returns incomplete, and does not charge the thinking retry', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ollacode-print-rounds-'));
+  let retries = 0, rounds = 0;
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion', 'tools'] }));
+    if (req.url === '/api/tags') return res.end('{"models":[]}');
+    if (JSON.parse(raw).think) {
+      retries++;
+      res.writeHead(400);
+      return res.end('{"error":"model does not support thinking"}');
+    }
+    rounds++;
+    res.end(JSON.stringify({ done: true, message: { role: 'assistant', tool_calls: [tool('list_dir', {})] } }) + '\n');
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await fs.mkdir(path.join(root, '.ollacode'));
+  await fs.writeFile(path.join(root, '.ollacode', 'config.json'), JSON.stringify({
+    provider: 'ollama', model: 'fixture', think: true, warmup: false, maxTurns: 1, externalSkillDirs: [],
+    ollamaHost: 'http://127.0.0.1:' + server.address().port,
+  }));
+  const bin = fileURLToPath(new URL('../bin/ollacode.js', import.meta.url));
+  await assert.rejects(promisify(execFile)(process.execPath, [bin, '--no-mcp', '--max-turns', '2', '-p', 'list'],
+    { cwd: root, env: { ...process.env, HOME: root, USERPROFILE: root }, timeout: 30000 }), err => {
+      assert.equal(err.code, 2);
+      assert.match(err.stdout, /한도\(2라운드\)/);
+      return true;
+    });
+  assert.deepEqual([retries, rounds], [1, 2]);
+});

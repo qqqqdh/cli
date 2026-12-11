@@ -35,6 +35,7 @@ const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama · Codex 
       --ponytail <레벨>         Ponytail 모드 (${PONYTAIL_LEVELS.join('|')})
       --yolo                    모든 도구를 확인 없이 실행
       --no-mcp                  MCP 서버 연결 안 함
+      --max-turns <횟수>        요청당 모델 응답 라운드 한도 (기본 30)
       --ctx <토큰>              컨텍스트 길이 (num_ctx)
   -v, --version                 버전
   -h, --help                    도움말`;
@@ -72,6 +73,7 @@ export async function main(argv) {
       fast: { type: 'boolean', short: 'f' },
       yolo: { type: 'boolean' },
       'no-mcp': { type: 'boolean' },
+      'max-turns': { type: 'string' },
       ctx: { type: 'string' },
       version: { type: 'boolean', short: 'v' },
       help: { type: 'boolean', short: 'h' },
@@ -82,6 +84,8 @@ export async function main(argv) {
   if (values.version) return println(VERSION);
 
   config.provider = checkProvider(values.provider ?? config.provider);
+  config.maxTurns = Number(values['max-turns'] ?? config.maxTurns);
+  if (!Number.isSafeInteger(config.maxTurns) || config.maxTurns < 1) throw new Error('maxTurns 또는 --max-turns에는 양의 정수를 입력하세요.');
   if (values.model) {
     if (config.provider === 'ollama') config.model = values.model;
     else config.providerModels[config.provider] = values.model;
@@ -111,18 +115,18 @@ export async function main(argv) {
     ? `  ${green('●')} ${name} ${gray(`${s.tools.length} tools · ${mcp.modeOf(name)} 모드`)}`
     : s.status === 'disabled' ? null
       : `  ${red('●')} ${name} ${red('연결 실패')} ${dim(oneLine(s.error, 100))} ${gray('(/mcp 로 확인)')}`;
-  const shutdown = async (code = 0) => { await mcp.closeAll(); process.exit(code); };
-
   if (!interactive) {
     await mcp.registerAll(servers, (name, s) => { if (s.status === 'failed') println(statusLine(name, s)); });
     const ac = new AbortController();
     process.on('SIGINT', () => ac.abort());
     try {
-      await agent.run(prompt.trim(), ac.signal, { images });
-      await shutdown(0);
+      const result = await agent.run(prompt.trim(), ac.signal, { images });
+      process.exitCode = result?.stopped ? 2 : 0;
     } catch (e) {
       println(red(`✗ ${e.message}`));
-      await shutdown(1);
+      process.exitCode = 1;
+    } finally {
+      await mcp.closeAll();
     }
     return;
   }
@@ -151,5 +155,6 @@ export async function main(argv) {
       if (line) notify(line);
     }),
   });
-  await shutdown(0);
+  await mcp.closeAll();
+  process.exit(0);
 }

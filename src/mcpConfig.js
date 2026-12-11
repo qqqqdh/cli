@@ -10,7 +10,7 @@ import { readJson, updateConfigFile } from './config.js';
 export const PRESETS = {
   duo: {
     description: '두 CLI가 설계·분담·구현·교차 리뷰',
-    about: 'Two-provider collaboration. duo_plan for design and review, duo_sprint for workspace edits and tests.',
+    about: 'Two-role collaboration with Ollama models or cloud CLIs. duo_plan for design and review, duo_sprint for workspace edits and verification.',
     triggers: ['duo', '듀오', '교차 리뷰'],
     def: { builtin: 'duo' },
   },

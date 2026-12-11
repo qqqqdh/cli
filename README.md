@@ -43,11 +43,17 @@ ollacode --provider antigravity
 ```text
 /duo plan CSV 가져오기의 오류 처리를 설계하고 담당 파일을 나눠줘
 /duo sprint CSV 가져오기에 빈 행 처리를 구현하고 테스트해줘
+/duo sprint --architect ollama/gemma3:4b --reviewer ollama/llama3.1:8b 사용 예제와 README를 나눠 작성해줘
+/duo sprint --architect ollama/gemma3:4b --reviewer codex CSV 파서와 테스트를 나눠 작성해줘
 ```
 
-`duo_plan`은 Antigravity가 설계와 분담안을 만들고 Codex가 검토합니다. `duo_sprint`는 그 계획에 따라 같은 작업 폴더에서 두 CLI가 순서대로 구현하고 교차 리뷰합니다. 두 번째 CLI가 파일을 변경하면 첫 번째 CLI가 해당 변경을 읽기 전용으로 다시 검토합니다. 명시적 승인과 디스크 변경을 확인하며, 수정이 필요 없을 때는 기존 상태를 검증한 결과가 필요합니다. 수정 도중 중단하면 이미 적용된 변경은 작업 폴더에 남습니다. 결과에서 각 단계의 보고와 실행한 테스트를 확인하세요. Duo가 직접 편집한 파일은 Git diff로 확인하세요. Ollacode의 `/undo`는 Ollacode 자체 편집 도구에 적용됩니다.
+`duo_plan`에서는 설계 담당자가 작업을 나누고 리뷰 담당자가 계획을 검토합니다. `duo_sprint`에서는 두 담당자가 같은 폴더에서 순서대로 구현합니다. 리뷰 담당자가 파일을 변경하면 설계 담당자가 최종 파일을 읽기 전용으로 다시 검토합니다. 기본 조합은 Antigravity와 Codex입니다. 이미 요구를 충족한 작업에는 별도 검증 근거가 필요합니다. 중단한 스프린트의 부분 변경은 작업 폴더에 남으므로 Git diff로 확인하세요.
 
-MCP 호출 인수 `architect`와 `reviewer`에 `antigravity`, `codex`, `claude` 중 서로 다른 두 이름을 넣어 역할을 바꿀 수 있습니다. 다른 MCP 클라이언트에서는 다음 stdio 설정의 두 경로를 자신의 설치 경로와 작업 폴더로 바꾸세요.
+MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"예제와 README를 나눠 작성해줘","architect":"codex","reviewer":"ollama/gemma3:4b"}`로 호출하면 Codex가 설계를 맡습니다. 클라우드 CLI는 `codex`, `claude`, `antigravity`를 지원하며 `제공자/모델명`으로 모델을 지정할 수 있습니다. Ollama는 `ollama list`에 있는 모델명을 `ollama/` 뒤에 붙이세요. 같은 로컬 모델을 두 역할에 지정하면 역할마다 독립된 요청을 보냅니다.
+
+로컬 역할은 설정된 Ollama 서버의 구조화된 응답으로 작업 폴더를 조회하고 배정된 UTF-8 파일을 생성·수정합니다. 파일당 한도는 32 KiB입니다. 로컬 역할은 셸을 실행하지 않으므로 명령 실행이 필요한 테스트는 실행 권한이 있는 파트너가 맡아야 합니다. 두 역할의 단계별 보고는 서로에게 전달됩니다. 느린 모델은 `.ollacode/config.json`의 `duoStageTimeoutMs`로 단계별 제한을 조정할 수 있습니다. 기본은 5분, 최대는 1시간입니다.
+
+다른 MCP 클라이언트에서는 다음 stdio 설정의 두 경로를 자신의 설치 경로와 작업 폴더로 바꾸세요.
 
 ```json
 {

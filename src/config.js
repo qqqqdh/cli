@@ -9,6 +9,10 @@ export const USER_SKILLS = path.join(CONFIG_DIR, 'skills');
 export const HISTORY_FILE = path.join(CONFIG_DIR, 'history');
 export const projectConfigPath = (cwd) => path.join(cwd, '.ollacode', 'config.json');
 
+export function duoStageTimeout(ms) {
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= 3_600_000 ? ms : 300_000;
+}
+
 export const DEFAULT_CONFIG = {
   provider: 'ollama',
   providerModels: {},
@@ -80,8 +84,8 @@ export function readJson(file) {
  * Merge order: defaults < ~/.ollacode/config.json < <cwd>/.ollacode/config.json.
  * `mcpServers` is merged per server name; set a server to null to remove it.
  */
-export function loadConfig(cwd) {
-  if (!fs.existsSync(USER_CONFIG)) {
+export function loadConfig(cwd, { initializeUser = true } = {}) {
+  if (initializeUser && !fs.existsSync(USER_CONFIG)) {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
     fs.writeFileSync(USER_CONFIG, JSON.stringify(DEFAULT_CONFIG, null, 2));
   }

@@ -61,6 +61,14 @@ function isSubsequence(q, s) {
   return i === q.length;
 }
 
+export function* fileMentions(text, cwd) {
+  for (const m of text.matchAll(/(?:^|\s)@("[^"]+"|\S+)/g)) {
+    const ref = m[1].replace(/^"|"$/g, '');
+    const end = m.index + m[0].length;
+    yield { ref, file: path.resolve(cwd, ref), start: end - m[1].length - 1, end };
+  }
+}
+
 /**
  * Finds @path tokens that exist on disk. Text files and folders are inlined,
  * images are returned separately so they can be sent to a vision model.
@@ -68,9 +76,7 @@ function isSubsequence(q, s) {
 export function expandMentions(text, cwd, maxChars = 20000) {
   const blocks = [];
   const images = [];
-  for (const m of text.matchAll(/(?:^|\s)@("[^"]+"|\S+)/g)) {
-    const ref = m[1].replace(/^"|"$/g, '');
-    const abs = path.resolve(cwd, ref);
+  for (const { ref, file: abs } of fileMentions(text, cwd)) {
     let st;
     try { st = fs.statSync(abs); } catch { continue; }
     if (st.isDirectory()) {

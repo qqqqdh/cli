@@ -8,6 +8,12 @@ import { readJson, updateConfigFile } from './config.js';
 // `about` is shown to the model; `triggers` are words in a user message that make ollacode
 // connect the server ahead of time (servers start lazily, on first use).
 export const PRESETS = {
+  'code-nav': {
+    description: '프로젝트 코드 탐색 · 정의, 호출 위치, 참조',
+    about: '코드 탐색, 구조, 정의, 호출, 참조. Go AST graph_map, graph_ask (definition), graph_callers; lsp for definitions and references',
+    triggers: ['코드 탐색', '정의', '호출', '참조', '프로젝트 구조', 'caller', 'definition', 'reference', 'symbol', 'code-nav'],
+    def: { builtin: 'code-nav' },
+  },
   rea: {
     description: 'REA 리버스 엔지니어링 (바이너리, Electron/JS, .NET, APK, 웹)',
     about: 'reverse engineering of binaries, Electron/JS apps, .NET, APK, Go, firmware, web pages',

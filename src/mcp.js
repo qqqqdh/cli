@@ -264,7 +264,7 @@ export class McpManager {
         for (const t of terms) {
           if (tn === t) score += 10;
           else if (tn.includes(t)) score += 4;
-          if (desc.includes(t)) score += 1;
+          if (desc.includes(t)) score += 2;
         }
         if (score > 1) scored.push({ score, server: name, tool });
       }

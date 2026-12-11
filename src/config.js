@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const CONFIG_DIR = path.join(os.homedir(), '.ollacode');
 export const USER_CONFIG = path.join(CONFIG_DIR, 'config.json');
@@ -42,6 +43,7 @@ export const DEFAULT_CONFIG = {
     '~/.agents/skills',
   ],
   mcpServers: {
+    'code-nav': { builtin: 'code-nav' },
     rea: {
       command: 'npx',
       args: ['-y', 'rea-agents', 'mcp'],
@@ -94,6 +96,21 @@ export function loadConfig(cwd) {
     }
   }
   config.ollamaHost = normalizeHost(config.ollamaHost);
+  for (const srv of Object.values(config.mcpServers)) {
+    if (srv.builtin !== 'code-nav') continue;
+    srv.env = { ...srv.env, OLLACODE_NODE: process.execPath,
+      OLLACODE_JS_LSP: fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs')) };
+    const name = `code-nav-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`;
+    const executable = fileURLToPath(new URL('../bin/' + name, import.meta.url));
+    if (fs.existsSync(executable)) {
+      srv.command = executable;
+      srv.args = ['--root', cwd];
+    } else {
+      const source = fileURLToPath(new URL('./code-nav', import.meta.url));
+      srv.command = 'go';
+      srv.args = ['-C', source, 'run', '-buildvcs=false', '.', '--root', cwd];
+    }
+  }
   return config;
 }
 

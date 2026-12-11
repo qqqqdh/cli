@@ -8,7 +8,7 @@ import { PONYTAIL_LEVELS, PERMISSION_MODES, USER_MEMORY } from './agent.js';
 import { runMcpCommand, splitArgs, MCP_HELP } from './mcpCommands.js';
 import { IMPORT_SOURCES, PRESETS } from './mcpConfig.js';
 import { Editor } from './editor.js';
-import { FileIndex, expandMentions } from './files.js';
+import { FileIndex, expandMentions, fileMentions } from './files.js';
 import { clipboardImage, isImagePath, findVisionModel, noVisionModelMessage } from './images.js';
 import { newSession, saveSession, listSessions, exportMarkdown, timeAgo } from './sessions.js';
 import { MarkdownStream } from './markdown.js';
@@ -57,13 +57,19 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
   };
 
   agent.ui = {
-    async confirm({ label, detail, edits }) {
+    async confirm({ label, preview, detail, edits, diff }) {
       const items = [
         { label: '예' },
         { label: edits ? '예, 이번 세션 동안 파일 편집은 묻지 않기' : `예, 이번 세션 동안 ${label} 항상 허용` },
         { label: '아니요, 다르게 하라고 알려주기' },
       ];
-      const i = await editor.select(yellow(`  ${label} 실행할까요?`), items, { detail });
+      const title = diff ? `${preview} ${diff.created ? '생성' : '수정'} · ${diff.added}줄 추가, ${diff.removed}줄 삭제` : `${label} 실행할까요?`;
+      if (diff) items.push({ label: '전체 변경 보기' });
+      let i = 0;
+      do {
+        i = await editor.select(yellow(title), items, { detail, initial: i });
+        if (diff && i === 3) await editor.viewLines(title, diff.fullLines.length ? diff.fullLines : ['변경 없음']);
+      } while (diff && i === 3);
       if (i === 0) return { allow: true };
       if (i === 1) {
         if (edits) config.permissionMode = 'acceptEdits';
@@ -131,6 +137,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       println(green(`📎 ${path.basename(file)} 첨부됨`) + gray(' — 다음 메시지와 함께 전송됩니다'));
       if (!agent.supportsVision() && !(await findVisionModel(config))) println(yellow(`⚠ ${noVisionModelMessage()}`));
     }, (arg) => lastToken(arg, files.match(arg.split(/\s+/).pop()).filter((f) => isImagePath(f) || f.endsWith('/')).map((f) => ({ value: f })))),
+    attachments: cmd('대기 중인 이미지 확인·개별 제거', () => manageImages('')),
     model: cmd('모델 보기/변경', async (arg) => {
       if (!arg) {
         if (!modelNames.length) return println(`현재 모델: ${bold(agent.model)} (Ollama 모델 목록을 가져오지 못했습니다)`);
@@ -254,7 +261,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       const q = m[1];
       const items = files.match(q, 40).map((f) => ({
         label: (isImagePath(f) ? '🖼 ' : f.endsWith('/') ? '📁 ' : '   ') + f,
-        value: '@' + f + (f.endsWith('/') ? '' : ' '),
+        value: '@' + (/\s/.test(f) && !f.endsWith('/') ? `"${f}"` : f) + (f.endsWith('/') ? '' : ' '),
       }));
       return { items, replace: Array.from('@' + q).length };
     }
@@ -268,7 +275,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     return null;
   }
 
-  function footer(text) {
+  function footer(text, source) {
     if (text === '?') return SHORTCUTS.map((l) => '  ' + l);
     if (text.startsWith('!')) return [yellow('  ! 셸 모드 — enter 로 명령을 바로 실행하고 결과를 대화에 추가합니다')];
     if (text.startsWith('#')) return [magenta('  # 메모 모드 — enter 로 AGENTS.md 메모리에 저장합니다')];
@@ -278,11 +285,29 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       config.fast ? yellow('⚡ fast') : null,
       warmLabel(),
       config.ponytail !== 'off' ? yellow(`🐴 ${config.ponytail}`) : null,
-      pendingImages.length ? green(`📎 이미지 ${pendingImages.length}`) : null,
       mcp.pending().length ? yellow(`MCP 연결 중…`) : null,
     ].filter(Boolean).join(gray(' · '));
     const left = text ? '' : gray('? 단축키 · ');
-    return [`  ${left}${MODE_LABEL[config.permissionMode]} ${gray('(shift+tab)')}${gray(' · ')}${gray(right)}`];
+    const lines = [`  ${left}${MODE_LABEL[config.permissionMode]} ${gray('(shift+tab)')}${gray(' · ')}${gray(right)}`];
+    const images = imageEntries(source);
+    if (images.length) lines.push(gray('  Ctrl+G 관리 · ') + green(`📎 ${images.map(({ file }) => path.basename(file)).join(' · ')}`));
+    return lines;
+  }
+
+  function imageEntries(text) {
+    const typed = [...fileMentions(text, cwd)].filter(({file}) => isImagePath(file));
+    return [...pendingImages.map((file) => ({file})), ...typed];
+  }
+
+  async function manageImages(text) {
+    const entries = imageEntries(text);
+    if (!entries.length) { editor.printAbove(gray('첨부된 이미지가 없습니다.')); return; }
+    const i = await editor.select('제거할 이미지 선택', entries.map(({file}) => ({
+      label: path.basename(file), hint: path.dirname(file),
+    })));
+    if (i < 0) return;
+    if (i >= pendingImages.length) return entries[i];
+    pendingImages.splice(i, 1);
   }
 
   const prompt = (text) => (text.startsWith('!') ? yellow('› ') : text.startsWith('#') ? magenta('› ') : magenta('› '));
@@ -454,6 +479,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       history,
       complete,
       footer,
+      onAttachments: manageImages,
       onShiftTab: () => {
         config.permissionMode = PERMISSION_MODES[(PERMISSION_MODES.indexOf(config.permissionMode) + 1) % PERMISSION_MODES.length];
       },

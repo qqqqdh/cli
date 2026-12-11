@@ -5,7 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { CONFIG_DIR } from './config.js';
+import { CONFIG_DIR, duoStageTimeout } from './config.js';
+import { duoVersion } from './duoRoles.js';
 import { serverMeta, matchesTriggers } from './mcpConfig.js';
 
 const WIN_SHIMS = new Set(['npx', 'npm', 'pnpm', 'yarn', 'bunx', 'uvx']);
@@ -14,7 +15,8 @@ const CALL_TIMEOUT_MS = 600_000; // reverse-engineering calls can be slow
 const CACHE_DIR = path.join(CONFIG_DIR, 'mcp-cache');
 
 /** Identity of a server definition: a changed command/url/env means the cached tool list is stale. */
-const defHash = (c) => createHash('sha1').update(JSON.stringify([c.command, c.args, c.url, c.env, c.cwd])).digest('hex').slice(0, 12);
+const defHash = (c) => createHash('sha1').update(JSON.stringify([c.command, c.args, c.url, c.env, c.cwd]))
+  .update(c.builtin === 'duo' ? duoVersion : '').digest('hex').slice(0, 12);
 
 function readCatalog(name, config) {
   try {
@@ -38,7 +40,8 @@ function writeCatalog(name, config, tools) {
  * Status: 'idle' (not running) | 'connecting' | 'connected' | 'failed' | 'disabled'.
  */
 export class McpManager {
-  constructor({ directToolLimit = 20, maxDirectTools = 30, mcpIdleMinutes = 10 } = {}) {
+  constructor({ directToolLimit = 20, maxDirectTools = 30, mcpIdleMinutes = 10, duoStageTimeoutMs } = {}) {
+    this.duoTimeout = 5 * duoStageTimeout(duoStageTimeoutMs) + 60_000;
     this.directToolLimit = directToolLimit;
     this.maxDirectTools = maxDirectTools;
     this.idleMs = mcpIdleMinutes > 0 ? mcpIdleMinutes * 60_000 : 0;
@@ -287,7 +290,7 @@ export class McpManager {
       const result = await s.client.callTool(
         { name: toolName, arguments: args ?? {} },
         undefined,
-        { signal, onprogress, timeout: CALL_TIMEOUT_MS, resetTimeoutOnProgress: true },
+        { signal, onprogress, timeout: s.config.builtin === 'duo' ? this.duoTimeout : CALL_TIMEOUT_MS, resetTimeoutOnProgress: true },
       );
       return formatResult(result);
     } finally {

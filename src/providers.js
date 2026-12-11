@@ -31,7 +31,7 @@ function executable(provider) {
 }
 
 // access: "model" uses Ollacode's own tool loop; Duo uses native workspace access.
-export function invocation(provider, { model, access, prompt }) {
+export function invocation(provider, { model, access, prompt, timeoutMs = 180_000 }) {
   const select = model ? ['--model', model] : [];
   const edit = access === 'edit';
   if (provider === 'codex') {
@@ -45,7 +45,7 @@ export function invocation(provider, { model, access, prompt }) {
       '--permission-mode', edit ? 'acceptEdits' : 'dontAsk', ...tools, ...select], input: prompt };
   }
   if (provider !== 'antigravity') throw new Error('외부 CLI가 아닙니다: ' + provider);
-  const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', '180s', '--sandbox',
+  const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', Math.ceil(timeoutMs / 1000) + 's', '--sandbox',
     '--disable-slash-commands', '--mode', edit ? 'accept-edits' : 'plan', ...select];
   if (!edit) {
     const deny = ['write_file(*)', 'command(*)', 'mcp(*)', 'read_url(*)', 'execute_url(*)'];
@@ -75,10 +75,10 @@ function collect(provider, state, line) {
   }
 }
 
-export async function runCli(provider, { prompt, model, cwd, access = 'model', signal }) {
+export async function runCli(provider, { prompt, model, cwd, access = 'model', signal, timeoutMs = 180_000 }) {
   const [command, ...prefix] = executable(provider);
-  const { args, input } = invocation(provider, { prompt, model, access });
-  const timeout = AbortSignal.timeout(180_000);
+  const { args, input } = invocation(provider, { prompt, model, access, timeoutMs });
+  const timeout = AbortSignal.timeout(timeoutMs);
   signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   signal.throwIfAborted();
   if (provider === 'codex' && access === 'read') {

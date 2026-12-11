@@ -9,6 +9,7 @@ import { PONYTAIL_LEVELS, PERMISSION_MODES, USER_MEMORY } from './agent.js';
 import { runMcpCommand, splitArgs, MCP_HELP } from './mcpCommands.js';
 import { IMPORT_SOURCES, PRESETS } from './mcpConfig.js';
 import { Editor } from './editor.js';
+import { parseDuoCommand } from './duoRoles.js';
 import { FileIndex, expandMentions, fileMentions } from './files.js';
 import { clipboardImage, isImagePath, findVisionModel, noVisionModelMessage } from './images.js';
 import { newSession, saveSession, listSessions, exportMarkdown, timeAgo } from './sessions.js';
@@ -165,9 +166,8 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       println('새 대화를 시작합니다 · ' + agent.model);
     }, words(providers)),
     duo: cmd('두 AI에게 설계 또는 공동 구현 요청 (/duo plan|sprint 요청)', async (arg) => {
-      const match = /^(plan|sprint)\s+([\s\S]+)$/.exec(arg ?? '');
-      if (!match) return println('사용법: /duo plan 요청  또는  /duo sprint 요청');
-      const result = await withAbort((signal) => mcp.call('duo', 'duo_' + match[1], { goal: match[2] }, signal,
+      const { name, args } = parseDuoCommand(arg);
+      const result = await withAbort((signal) => mcp.call('duo', name, args, signal,
         (step) => println(gray('  Duo · ' + step.message))));
       if (!result) return;
       println(result.text);

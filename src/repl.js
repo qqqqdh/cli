@@ -316,7 +316,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     return null;
   }
 
-  function footer(text) {
+  function footer(text, source) {
     if (text === '?') return SHORTCUTS.map((l) => '  ' + l);
     if (text.startsWith('!')) return [yellow('  ! 셸 모드 — enter 로 명령을 바로 실행하고 결과를 대화에 추가합니다')];
     if (text.startsWith('#')) return [magenta('  # 메모 모드 — enter 로 AGENTS.md 메모리에 저장합니다')];
@@ -330,7 +330,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     ].filter(Boolean).join(gray(' · '));
     const left = text ? '' : gray('? 단축키 · ');
     const lines = [`  ${left}${MODE_LABEL[config.permissionMode]} ${gray('(shift+tab)')}${gray(' · ')}${gray(right)}`];
-    const images = imageEntries(text);
+    const images = imageEntries(source);
     if (images.length) lines.push(gray('  Ctrl+G 관리 · ') + green(`📎 ${images.map(({ file }) => path.basename(file)).join(' · ')}`));
     return lines;
   }

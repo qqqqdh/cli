@@ -3,7 +3,7 @@ import { gray, red, green } from './ui.js';
 
 export function lineDiff(a, b) {
   // Include the line ending in comparisons so empty files and a final newline count correctly.
-  const split = (s) => s.replace(/\r\n/g, '\n').match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const split = (s) => s.match(/[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$/g) ?? [];
   const A = split(a), B = split(b);
   // Trim the common prefix/suffix so the DP table stays small.
   let pre = 0;
@@ -29,12 +29,17 @@ export function lineDiff(a, b) {
     }
   }
   A.slice(A.length - suf).forEach((l, k) => ops.push({ t: ' ', l, a: A.length - suf + k + 1, b: B.length - suf + k + 1 }));
-  return ops.map((op) => ({ ...op, l: op.l.replace(/\n$/, '') }));
+  return ops.map((op) => {
+    const ending = op.l.match(/(?:\r\n|[\r\n])$/)?.[0] ?? '';
+    return { ...op, l: op.l.slice(0, op.l.length - ending.length), ending };
+  });
 }
 
 /** Colored hunks with `context` lines around changes, capped at maxLines. */
 export function renderDiff(oldText, newText, { context = 2, maxLines = 40 } = {}) {
   const ops = lineDiff(oldText, newText);
+  const endings = new Set(ops.filter(op => op.t !== ' ').map(op => op.ending));
+  const labels = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR', '': '줄바꿈 없음' };
   const keep = new Set();
   ops.forEach((op, i) => {
     if (op.t !== ' ') for (let k = i - context; k <= i + context; k++) keep.add(k);
@@ -48,8 +53,9 @@ export function renderDiff(oldText, newText, { context = 2, maxLines = 40 } = {}
     if (last >= 0 && i > last + 1) out.push(gray('    ⋮'));
     last = i;
     const no = String(op.t === '+' ? op.b : op.a).padStart(4);
-    if (op.t === '+') out.push(green(`${no} + ${op.l}`));
-    else if (op.t === '-') out.push(red(`${no} - ${op.l}`));
+    const marker = endings.size > 1 ? ` [${labels[op.ending]}]` : '';
+    if (op.t === '+') out.push(green(`${no} + ${op.l}${marker}`));
+    else if (op.t === '-') out.push(red(`${no} - ${op.l}${marker}`));
     else out.push(gray(`${no}   ${op.l}`));
   });
   const shown = out.length > maxLines ? [...out.slice(0, maxLines), gray(`    … ${out.length - maxLines}줄 더`)] : out;

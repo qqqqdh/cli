@@ -112,7 +112,7 @@ export class Editor {
    * @param {() => string} o.prompt
    * @param {string[]} o.history  oldest first
    * @param {(ctx:{before:string, text:string}) => ({items:{label:string, value:string, desc?:string, submit?:boolean}[], replace:number}|null)} [o.complete]
-   * @param {(text:string) => string[]} [o.footer]  lines under the input when no menu is open
+   * @param {(display:string, source:string) => string[]} [o.footer]  lines under the input when no menu is open
    * @param {() => void} [o.onShiftTab]
    */
   readLine(o) {
@@ -128,6 +128,27 @@ export class Editor {
       const setText = (t) => { chars = Array.from(t); cur = chars.length; };
       const insert = (s) => { const a = Array.from(s); chars.splice(cur, 0, ...a); cur += a.length; };
       const submitted = () => chars.map((part) => part.source ?? part).join('');
+      // Attachment ranges are UTF-16 offsets in the submitted text. A folded
+      // paste occupies one cursor position but can contain several mentions.
+      const removeMention = ({ start, end }) => {
+        const next = [];
+        let offset = 0, nextCursor = 0;
+        for (const [i, part] of chars.entries()) {
+          const source = part.source ?? part;
+          const limit = offset + source.length;
+          if (limit <= start || offset >= end) {
+            next.push(part);
+          } else if (part.source) {
+            const kept = source.slice(0, Math.max(0, start - offset)) +
+              source.slice(Math.max(0, end - offset));
+            next.push(...pasteParts(kept));
+          }
+          if (i < cur) nextCursor = next.length;
+          offset = limit;
+        }
+        chars = next;
+        cur = nextCursor;
+      };
       const insertPaste = (raw) => {
         const parts = pasteParts(raw);
         chars.splice(cur, 0, ...parts);
@@ -191,7 +212,7 @@ export class Editor {
           const pos = menu.items.length > MENU_ROWS ? ` ${sel + 1}/${menu.items.length}` : '';
           extra.push(gray(fitWidth(`  ↑↓ 선택 · tab 완성 · enter 실행 · esc 닫기${pos}${menu.title ? ` · ${menu.title}` : ''}`, width)));
         } else {
-          for (const l of o.footer?.(text()) ?? []) extra.push(fitWidth(l, width));
+          for (const l of o.footer?.(text(), submitted()) ?? []) extra.push(fitWidth(l, width));
           if (chars.some((part) => part.source)) extra.push(gray(fitWidth('  Ctrl+O 원문 보기 · 블록 뒤에서 Backspace로 제거', width)));
         }
         this.draw([...lines, ...extra], cursorLine, cursorCol);
@@ -216,18 +237,10 @@ export class Editor {
           return;
         }
         if (key.ctrl && name === 'g' && o.onAttachments) {
-          o.onAttachments(text()).then((range) => {
-            if (range) {
-              // Mention offsets are UTF-16 positions in the displayed draft; folded pastes are single editor units.
-              let pos = 0, start = 0, end = 0;
-              for (const part of chars) {
-                if (pos < range.start) start++;
-                if (pos < range.end) end++;
-                pos += String(part).length;
-              }
-              chars.splice(start, end - start);
-              cur -= Math.max(0, Math.min(cur, end) - start);
-            }
+          const source = submitted(), handler = this.handler;
+          o.onAttachments(source).then((range) => {
+            if (this.handler !== handler) return;
+            if (range && source === submitted()) removeMention(range);
             updateMenu();
             this.redraw = () => render();
             render();

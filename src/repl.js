@@ -12,7 +12,7 @@ import { FileIndex, expandMentions, fileMentions } from './files.js';
 import { clipboardImage, isImagePath, findVisionModel, noVisionModelMessage } from './images.js';
 import { newSession, saveSession, listSessions, exportMarkdown, timeAgo } from './sessions.js';
 import { MarkdownStream } from './markdown.js';
-import { bold, cyan, dim, gray, green, magenta, red, yellow, println, oneLine, truncate } from './ui.js';
+import { bold, cyan, dim, gray, green, magenta, red, yellow, println, oneLine } from './ui.js';
 
 const HISTORY_FILE = path.join(CONFIG_DIR, 'history.jsonl');
 
@@ -104,6 +104,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     compact: cmd('대화를 요약해 컨텍스트 확보 [집중할 내용]', async (arg) => {
       const r = await withAbort((signal) => agent.compact(signal, arg));
       if (!r) return println(gray('요약할 대화가 없습니다.'));
+      persistSession();
       println(green(`✓ 요약 완료: ~${r.before.toLocaleString()} → ~${r.after.toLocaleString()} 토큰`));
       rewarm();
       const md = new MarkdownStream({ bullet: gray('⎿ '), indent: '  ' });
@@ -325,16 +326,21 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
   async function runAgent(text, images = []) {
     const started = Date.now();
     await withAbort((signal) => agent.run(text, signal, { images }));
-    session.messages = agent.messages;
-    session.model = config.model;
-    try { saveSession(session); }
-    catch (err) { println(yellow(`대화를 저장하지 못했습니다. /export로 현재 대화를 보관할 수 있습니다. (${err.message})`)); }
+    persistSession();
     if (Date.now() - started > 20_000 && config.notify !== false) process.stdout.write('\x07');
     println();
     // While the user reads and types, pre-process the conversation up to the next question.
     // Some templates (e.g. llama3.1) move tool definitions into the newest user message, so
     // without this every question would re-read all tool schemas.
     rewarm({ invalidate: false });
+  }
+
+  function persistSession() {
+    session.messages = agent.messages;
+    session.model = config.model;
+    session.checkpoint = agent.checkpoint;
+    try { saveSession(session); }
+    catch (err) { println(yellow(`대화를 저장하지 못했습니다. /export로 현재 대화를 보관할 수 있습니다. (${err.message})`)); }
   }
 
   async function runShellCommand(command) {
@@ -351,8 +357,10 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       child.on('close', resolve);
     }));
     if (out && !out.endsWith('\n')) println();
+    const result = await withAbort((signal) => agent.summarizeTool('shell', out.trim(), signal, Math.min(8000, agent.toolSummaryThreshold)));
+    if (result === undefined) return;
+    agent.addContext(`<shell command="${command}" exit="${code}">\n${result}\n</shell>`);
     println(gray(`  ⎿ exit ${code ?? '중단'} · 결과를 다음 메시지의 맥락으로 추가했습니다`));
-    agent.addContext(`<shell command="${command}" exit="${code}">\n${truncate(out.trim(), 8000)}\n</shell>`);
   }
 
   async function saveMemory(note) {
@@ -382,7 +390,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       chosen = sessions[i];
     }
     session = chosen;
-    agent.messages = [{ role: 'system', content: agent.systemPrompt() }, ...chosen.messages];
+    agent.restoreSession(chosen);
     rewarm();
     println(green(`✓ 대화를 불러왔습니다: ${oneLine(chosen.title, 60)}`) + gray(` (${timeAgo(chosen.updated)})`));
     for (const m of chosen.messages.filter((x) => (x.role === 'user' || x.role === 'assistant') && x.content).slice(-4)) {
@@ -422,7 +430,8 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       ['작업 폴더', cwd],
     ];
     for (const [k, v] of rows) println(`  ${gray(k.padEnd(8))}  ${v}`);
-    if (pct > 70) println(yellow('  컨텍스트가 많이 찼습니다. /compact 로 요약하세요.'));
+    const toolSummaries = agent.messages.filter((m) => m.toolSummary).length;
+    if (agent.checkpoint || toolSummaries) println(gray(`  요약된 대화 기록 ${(agent.checkpoint?.end ?? 1) - 1}개 · 요약된 도구 결과 ${toolSummaries}개`));
   }
 
   function showSkills(arg) {

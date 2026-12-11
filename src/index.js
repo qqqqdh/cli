@@ -9,11 +9,12 @@ import { SkillRegistry } from './skills.js';
 import { startRepl } from './repl.js';
 import { runMcpCommand, MCP_HELP } from './mcpCommands.js';
 import { findVisionModel } from './images.js';
+import { checkProvider } from './providers.js';
 import { bold, box, cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 
-const USAGE = `ollacode ${VERSION} — Ollama 기반 에이전트 CLI (MCP · 스킬 · Ponytail · 이미지)
+const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama · Codex · Claude · Antigravity)
 
 사용법:
   ollacode                      대화형 모드
@@ -22,10 +23,12 @@ const USAGE = `ollacode ${VERSION} — Ollama 기반 에이전트 CLI (MCP · �
   ollacode -c                   마지막 대화 이어하기
   ollacode --resume             이어할 대화 선택
   ollacode mcp [하위명령]       MCP 서버 관리 (ollacode mcp help)
+  ollacode duo-mcp [--root 폴더]  Duo 협업 MCP 서버 (stdio)
   ollacode skills [검색어]      스킬 목록
 
 옵션:
-  -m, --model <이름>            사용할 Ollama 모델
+      --provider <이름>         ollama (기본), codex, claude, antigravity
+  -m, --model <이름>            선택한 provider의 모델
   -p, --print <프롬프트>        비대화형 실행
   -i, --image <경로>            이미지 첨부 (여러 번 사용 가능)
   -f, --fast                    빠른 모드 (저사양 PC용)
@@ -38,6 +41,11 @@ const USAGE = `ollacode ${VERSION} — Ollama 기반 에이전트 CLI (MCP · �
 
 export async function main(argv) {
   const cwd = process.cwd();
+  if (argv[0] === 'duo-mcp') {
+    const { values } = parseArgs({ args: argv.slice(1), options: { root: { type: 'string' } } });
+    const { serveDuo } = await import('./duo.js');
+    return serveDuo(values.root ?? cwd);
+  }
   const config = loadConfig(cwd);
 
   if (argv[0] === 'mcp') {
@@ -54,6 +62,7 @@ export async function main(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     options: {
+      provider: { type: 'string' },
       model: { type: 'string', short: 'm' },
       print: { type: 'string', short: 'p' },
       image: { type: 'string', short: 'i', multiple: true },
@@ -72,7 +81,11 @@ export async function main(argv) {
   if (values.help) return println(USAGE);
   if (values.version) return println(VERSION);
 
-  if (values.model) config.model = values.model;
+  config.provider = checkProvider(values.provider ?? config.provider);
+  if (values.model) {
+    if (config.provider === 'ollama') config.model = values.model;
+    else config.providerModels[config.provider] = values.model;
+  }
   if (values.yolo) config.permissionMode = 'auto';
   if (values.ctx) config.numCtx = Number(values.ctx);
   if (values.ponytail) config.ponytail = values.ponytail;
@@ -91,8 +104,8 @@ export async function main(argv) {
   const mcp = new McpManager(config);
   const skills = new SkillRegistry({ cwd, externalDirs: config.externalSkillDirs });
   const agent = new Agent({ config, mcp, skills, cwd, mcpServers: names });
-  await agent.setModel(config.model);
-  const vision = await findVisionModel(config);
+  await agent.setModel(agent.selectedModel);
+  const vision = agent.local ? await findVisionModel(config) : null;
   agent.visionAvailable = !!vision;
   const statusLine = (name, s) => s.status === 'connected'
     ? `  ${green('●')} ${name} ${gray(`${s.tools.length} tools · ${mcp.modeOf(name)} 모드`)}`
@@ -119,8 +132,8 @@ export async function main(argv) {
   println(box([
     `${bold(cyan('✻ ollacode'))} ${gray(`v${VERSION}`)}`,
     '',
-    `${gray('모델  ')} ${config.model} ${caps}${config.fast ? `  ${yellow('⚡ 빠른 모드')}` : ''}`,
-    `${gray('이미지')} ${vision ? `${vision}${vision === config.model ? '' : gray(' (자동 선택)')}` : yellow('비전 모델 없음 — ollama pull qwen2.5vl:7b')}`,
+    `${gray('모델  ')} ${agent.model} ${caps}${config.fast ? `  ${yellow('⚡ 빠른 모드')}` : ''}`,
+    ...(agent.local ? [`${gray('이미지')} ${vision ? `${vision}${vision === config.model ? '' : gray(' (자동 선택)')}` : yellow('비전 모델 없음 — ollama pull qwen2.5vl:7b')}`] : []),
     `${gray('스킬  ')} ${skills.list({ core: true }).length}개 ${gray(`(+공유 ${skills.list({ core: false }).length}개)`)}${config.ponytail !== 'off' ? `  ${yellow(`🐴 ponytail ${config.ponytail}`)}` : ''}`,
     `${gray('MCP   ')} ${names.length ? names.map((n) => (servers[n].essential ? `${n}*` : n)).join(', ') + gray(' (필요할 때 연결)') : gray('없음 — /mcp presets')}`,
     `${gray('폴더  ')} ${cwd}`,

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chatStream, modelCapabilities, OllamaError, ollamaFetch } from './ollama.js';
+import { cliChat } from './providers.js';
 import { builtinTools, routerTools } from './tools.js';
 import { skillTools, parseFrontmatter } from './skills.js';
 import { imageTool, describeImages, readImageBase64, noVisionModelMessage } from './images.js';
@@ -78,11 +79,18 @@ export class Agent {
 
   /** Forget the frozen prompt/tools; the next run or warm() rebuilds them. */
   invalidate() {
+    this.warmId++;
     this.snapshot = null;
     this.warmState = null;
   }
 
-  get model() { return this.config.model; }
+  get local() { return (this.config.provider ?? 'ollama') === 'ollama'; }
+  get selectedModel() { return this.local ? this.config.model : this.config.providerModels?.[this.config.provider]; }
+  get model() { return this.local ? this.selectedModel : [this.config.provider, this.selectedModel].filter(Boolean).join('/'); }
+  chat(options) {
+    if (this.local) return chatStream(options);
+    return cliChat(this.config.provider, { ...options, model: this.selectedModel }, this.cwd);
+  }
   get fast() { return !!this.config.fast; }
   get numCtx() { return this.fast ? Math.min(this.config.numCtx, this.config.fastNumCtx ?? 8192) : this.config.numCtx; }
   get maxToolChars() { return this.fast ? (this.config.fastToolResultChars ?? 3000) : this.config.maxToolResultChars; }
@@ -96,8 +104,13 @@ export class Agent {
   }
 
   async setModel(model) {
-    this.config.model = model;
-    this.capabilities = await modelCapabilities(this.config.ollamaHost, model);
+    if (this.local) {
+      this.config.model = model;
+      this.capabilities = await modelCapabilities(this.config.ollamaHost, model);
+    } else {
+      (this.config.providerModels ??= {})[this.config.provider] = model;
+      this.capabilities = ['completion', 'tools'];
+    }
     this.invalidate();
   }
 
@@ -150,7 +163,7 @@ Use tools to read files before editing; never guess file contents. Be brief. Rep
       s.skills = this.skillsLine();
       s.rules = '';
     } else {
-      s.base = `You are ollacode, an interactive CLI coding and reverse-engineering agent running on a local Ollama model.
+      s.base = `You are ollacode, an interactive CLI coding and reverse-engineering agent.
 You help the user with software engineering and reverse-engineering tasks by calling tools.
 
 # Environment
@@ -266,6 +279,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
    * Ollama's prompt cache instead of re-reading the system prompt and tool schemas.
    */
   async warm() {
+    if (!this.local) return;
     if (!this.snapshot) this.freeze();
     const id = ++this.warmId;
     const messages = contextMessages(this.messages, this.checkpoint);
@@ -312,7 +326,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const timeout = AbortSignal.timeout(60000);
     const summarySignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
-      for await (const chunk of chatStream({
+      for await (const chunk of this.chat({
         host: this.config.ollamaHost, model: this.model, keepAlive: this.config.keepAlive, signal: summarySignal,
         think: this.capabilities?.includes('thinking') ? false : undefined,
         options: this.chatOptions({ temperature: 0, num_predict: cap }),
@@ -370,6 +384,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
 
   /** Builds the user message, attaching images natively or via a vision model's description. */
   async buildUserMessage(text, images, signal) {
+    if (!this.local && images?.length) throw new Error('외부 CLI 모드는 텍스트 입력을 지원합니다. 이미지 첨부에는 /provider ollama를 사용하세요.');
     const hints = this.hintsFor(text);
     const parts = [...this.pendingContext.splice(0), text];
     if (hints.length) parts.push(`<hint>\n${hints.join('\n')}\n</hint>`);
@@ -412,7 +427,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       try {
         const messages = await this.prepareContext(tools, signal);
         spin = spinner(`${this.model} 생각 중`);
-        for await (const chunk of chatStream({
+        for await (const chunk of this.chat({
           host: this.config.ollamaHost,
           model: this.model,
           messages,
@@ -476,7 +491,9 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         this.stats.turns++;
         if (stats?.eval_count && this.config.showStats !== false) {
           const p = this.stats.lastPrompt;
-          println(dim(`  ${stats.eval_count} tokens · ${this.stats.lastTps?.toFixed(1) ?? '?'} tok/s · 프롬프트 ${p.tokens.toLocaleString()} tok ${p.secs.toFixed(1)}s · ctx ${this.contextPercent()}%`));
+          const speed = this.local ? ` · ${this.stats.lastTps?.toFixed(1) ?? '?'} tok/s` : '';
+          const duration = this.local ? ` ${p.secs.toFixed(1)}s` : '';
+          println(dim(`  ${stats.eval_count} tokens${speed} · 프롬프트 ${p.tokens.toLocaleString()} tok${duration} · ctx ${this.contextPercent()}%`));
         }
         return;
       }

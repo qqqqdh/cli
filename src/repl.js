@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { CONFIG_DIR, USER_CONFIG, USER_SKILLS, saveUserConfigPatch } from './config.js';
 import { listModels } from './ollama.js';
+import { providers, checkProvider } from './providers.js';
 import { PONYTAIL_LEVELS, PERMISSION_MODES, USER_MEMORY } from './agent.js';
 import { runMcpCommand, splitArgs, MCP_HELP } from './mcpCommands.js';
 import { IMPORT_SOURCES, PRESETS } from './mcpConfig.js';
@@ -38,7 +39,15 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
   let pendingImages = [];
   let modelNames = [];
   let lastCtrlC = 0;
-  const refreshModels = () => listModels(config.ollamaHost).then((m) => { modelNames = m.map((x) => x.name); }).catch(() => {});
+  const refreshModels = async () => {
+    modelNames = [];
+    if (agent.local) {
+      try {
+        const models = await listModels(config.ollamaHost);
+        if (agent.local) modelNames = models.map((m) => m.name);
+      } catch {}
+    }
+  };
   refreshModels();
 
   connecting?.((msg) => editor.printAbove(msg));
@@ -131,6 +140,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     }),
     status: cmd('모델·컨텍스트·토큰·MCP 상태', () => showStatus()),
     image: cmd('이미지 첨부 [경로] (없으면 클립보드)', async (arg) => {
+      if (!agent.local) return println(yellow('이미지 첨부에는 /provider ollama를 사용하세요.'));
       let file = arg ? path.resolve(cwd, arg.replace(/^@/, '').replace(/^"|"$/g, '')) : await clipboardImage();
       if (!file) return println(yellow('클립보드에 이미지가 없습니다. (스크린샷: Win+Shift+S 후 다시 시도)'));
       if (!fs.existsSync(file) || !isImagePath(file)) return println(red(`이미지 파일이 아닙니다: ${file}`));
@@ -139,20 +149,50 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
       if (!agent.supportsVision() && !(await findVisionModel(config))) println(yellow(`⚠ ${noVisionModelMessage()}`));
     }, (arg) => lastToken(arg, files.match(arg.split(/\s+/).pop()).filter((f) => isImagePath(f) || f.endsWith('/')).map((f) => ({ value: f })))),
     attachments: cmd('대기 중인 이미지 확인·개별 제거', () => manageImages('')),
+    provider: cmd('새 대화를 시작할 AI 선택', async (arg) => {
+      if (!arg) {
+        const i = await editor.select('AI 선택 · 변경하면 새 대화를 시작합니다', providers.map((p) => ({ label: p })), { initial: providers.indexOf(config.provider) });
+        if (i < 0) return;
+        arg = providers[i];
+      }
+      checkProvider(arg);
+      if (arg === config.provider) return println('현재 AI: ' + agent.model);
+      persistSession();
+      await activateProvider(arg);
+      agent.reset();
+      session = newSession(cwd, agent.selectedModel);
+      rewarm({ invalidate: false });
+      println('새 대화를 시작합니다 · ' + agent.model);
+    }, words(providers)),
+    duo: cmd('두 AI에게 설계 또는 공동 구현 요청 (/duo plan|sprint 요청)', async (arg) => {
+      const match = /^(plan|sprint)\s+([\s\S]+)$/.exec(arg ?? '');
+      if (!match) return println('사용법: /duo plan 요청  또는  /duo sprint 요청');
+      const result = await withAbort((signal) => mcp.call('duo', 'duo_' + match[1], { goal: match[2] }, signal,
+        (step) => println(gray('  Duo · ' + step.message))));
+      if (!result) return;
+      println(result.text);
+      if (!result.isError) {
+        agent.messages.push({ role: 'user', content: '/duo ' + arg }, { role: 'assistant', content: result.text });
+        persistSession();
+      }
+    }),
     model: cmd('모델 보기/변경', async (arg) => {
       if (!arg) {
+        if (!agent.local) return println('현재 모델: ' + agent.model + ' · /model <모델명>으로 변경');
         if (!modelNames.length) return println(`현재 모델: ${bold(agent.model)} (Ollama 모델 목록을 가져오지 못했습니다)`);
         const i = await editor.select('모델 선택', modelNames.map((n) => ({ label: n, hint: n === agent.model ? '(현재)' : '' })), { initial: Math.max(0, modelNames.indexOf(agent.model)) });
         if (i < 0) return;
         arg = modelNames[i];
       }
       await agent.setModel(arg);
-      saveUserConfigPatch({ model: arg });
+      if (agent.local) saveUserConfigPatch({ model: arg });
+      else saveUserConfigPatch({ providerModels: config.providerModels });
       rewarm();
       println(`모델 변경: ${bold(arg)} ${gray(agent.capabilities ? `[${agent.capabilities.join(', ')}]` : '(capabilities 확인 불가)')}`);
       if (!agent.supportsTools()) println(yellow('⚠ 이 모델은 도구 호출을 지원하지 않아 MCP/파일 도구를 쓸 수 없습니다.'));
     }, (arg) => lastToken(arg, modelNames.map((v) => ({ value: v })))),
     models: cmd('설치된 Ollama 모델', async () => {
+      if (!agent.local) return println('현재 모델: ' + agent.model + ' · /model <모델명>으로 변경');
       await refreshModels();
       for (const n of modelNames) println(`  ${n === agent.model ? green('●') : ' '} ${n}`);
     }),
@@ -281,7 +321,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     if (text.startsWith('!')) return [yellow('  ! 셸 모드 — enter 로 명령을 바로 실행하고 결과를 대화에 추가합니다')];
     if (text.startsWith('#')) return [magenta('  # 메모 모드 — enter 로 AGENTS.md 메모리에 저장합니다')];
     const right = [
-      config.model,
+      agent.model,
       `ctx ${agent.contextPercent()}%`,
       config.fast ? yellow('⚡ fast') : null,
       warmLabel(),
@@ -325,7 +365,8 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
 
   async function runAgent(text, images = []) {
     const started = Date.now();
-    await withAbort((signal) => agent.run(text, signal, { images }));
+    try { await withAbort((signal) => agent.run(text, signal, { images })); }
+    catch (err) { println(red(err.message)); return; }
     persistSession();
     if (Date.now() - started > 20_000 && config.notify !== false) process.stdout.write('\x07');
     println();
@@ -337,7 +378,8 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
 
   function persistSession() {
     session.messages = agent.messages;
-    session.model = config.model;
+    session.provider = config.provider;
+    session.model = agent.selectedModel;
     session.checkpoint = agent.checkpoint;
     try { saveSession(session); }
     catch (err) { println(yellow(`대화를 저장하지 못했습니다. /export로 현재 대화를 보관할 수 있습니다. (${err.message})`)); }
@@ -377,6 +419,17 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     println(green(`✓ 저장됨 → ${file}`));
   }
 
+  async function activateProvider(provider, model) {
+    config.provider = checkProvider(provider);
+    agent.undoStack = [];
+    agent.alwaysAllow.clear();
+    agent.stats = { input: 0, output: 0, turns: 0, lastPrompt: null };
+    pendingImages = [];
+    await agent.setModel(model ?? agent.selectedModel);
+    agent.visionAvailable = agent.local && !!(await findVisionModel(config));
+    await refreshModels();
+  }
+
   async function pickSession(last = false) {
     const sessions = listSessions(cwd);
     if (!sessions.length) return println(gray('저장된 대화가 없습니다.'));
@@ -384,11 +437,12 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     if (!last) {
       const i = await editor.select('이어할 대화 선택', sessions.map((s) => ({
         label: oneLine(s.title, 50),
-        hint: `${timeAgo(s.updated)} · ${s.messages.length}개 메시지${s.cwd !== cwd ? ` · ${s.cwd}` : ''}`,
+        hint: `${s.provider ?? 'ollama'} · ${timeAgo(s.updated)} · ${s.messages.length}개 메시지${s.cwd !== cwd ? ` · ${s.cwd}` : ''}`,
       })));
       if (i < 0) return;
       chosen = sessions[i];
     }
+    await activateProvider(chosen.provider ?? 'ollama', chosen.model);
     session = chosen;
     agent.restoreSession(chosen);
     rewarm();
@@ -412,7 +466,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
     const servers = [...mcp.servers.entries()].map(([n, s]) =>
       `${n} ${s.status === 'connected' ? green('●') : s.status === 'failed' ? red('●') : s.status === 'disabled' ? gray('○') : s.status === 'idle' ? gray('◌ 대기') : yellow('●')}${s.status === 'connected' ? gray(` ${s.tools.length} (${mcp.modeOf(n)})`) : ''}`).join(gray(' · '));
     const rows = [
-      ['모델', `${config.model} ${gray(agent.capabilities ? `[${agent.capabilities.join(', ')}]` : '')}`],
+      ['모델', `${agent.model} ${gray(agent.capabilities ? `[${agent.capabilities.join(', ')}]` : '')}`],
       ['컨텍스트', `~${agent.estimateTokens().toLocaleString()} / ${agent.numCtx.toLocaleString()} 토큰 (${pct}%) ${pct > 80 ? red(bar) : cyan(bar)}`],
       ['토큰', `입력 ${agent.stats.input.toLocaleString()} · 출력 ${agent.stats.output.toLocaleString()}${agent.stats.lastTps ? ` · ${agent.stats.lastTps.toFixed(1)} tok/s` : ''}`],
       ['권한 모드', MODE_LABEL[config.permissionMode] + (agent.alwaysAllow.size ? gray(` · 항상 허용: ${[...agent.alwaysAllow].join(', ')}`) : '')],
@@ -422,7 +476,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
         agent.warmState?.status === 'ready' ? green(`프롬프트 미리 처리됨 (${agent.warmState.tokens?.toLocaleString() ?? '?'} tok, ${agent.warmState.secs.toFixed(1)}s)`)
           : agent.warmState?.status === 'warming' ? yellow('프롬프트 미리 처리 중…')
             : agent.warmState?.status === 'error' ? red(`미리 처리 실패: ${agent.warmState.error}`) : gray('미리 처리 안 함'),
-        agent.stats.lastPrompt ? `마지막 요청: 프롬프트 ${agent.stats.lastPrompt.tokens.toLocaleString()} tok ${agent.stats.lastPrompt.secs.toFixed(1)}s` : null,
+        agent.stats.lastPrompt ? `마지막 요청: 프롬프트 ${agent.stats.lastPrompt.tokens.toLocaleString()} tok${agent.local ? ' ' + agent.stats.lastPrompt.secs.toFixed(1) + 's' : ''}` : null,
       ].filter(Boolean).join(gray(' · '))],
       ['MCP', servers || gray('(없음)')],
       ['스킬', `${skills.list({ core: true }).length}개 (+공유 ${skills.list({ core: false }).length}개)`],

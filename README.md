@@ -1,6 +1,6 @@
 # ollacode
 
-Ollama 로컬 LLM으로 동작하는 Claude Code / Codex / Antigravity 스타일의 에이전트 CLI입니다.
+Ollama, Codex, Claude Code, Antigravity 중 하나를 선택해 사용하는 코딩 에이전트 CLI입니다.
 
 - **편의 기능**: `/` 명령 메뉴, `@` 파일 첨부, `!` 셸, `#` 메모, 권한 모드, diff 미리보기, 되돌리기, 대화 이어하기
 - **이미지 읽기**: 스크린샷·사진·다이어그램·OCR (로컬 비전 모델 자동 선택)
@@ -24,7 +24,41 @@ ollacode -i error.png "이 오류 고쳐줘"   # 이미지 첨부
 ollacode -p "질문"                # 한 번만 실행 (스크립트/파이프용)
 ```
 
-요구사항: Node.js 22 이상, Ollama 실행 중. REA는 Node `^22.23.4 || ^24.22.1 || >=26.12.1` 권장.
+Node.js 22 이상이 필요합니다. 기본 모드는 Ollama를 사용합니다. REA는 Node `^22.23.4 || ^24.22.1 || >=26.12.1`을 권장합니다.
+
+## AI 선택과 Duo 협업
+
+외부 AI를 쓰려면 해당 CLI(`codex`, `claude`, `agy`)를 설치하고 로그인하세요. 요청과 대화에 포함한 파일 내용은 선택한 서비스로 전송됩니다.
+
+```powershell
+ollacode --provider codex
+ollacode --provider claude -p "이 함수의 역할을 설명해줘"
+ollacode --provider antigravity
+```
+
+`/provider`로 AI를 바꾸면 새 대화가 열립니다. `/resume`은 저장된 대화를 해당 AI로 복원합니다. 외부 모델은 `-m <모델명>`으로 지정할 수 있습니다. 기본값은 각 CLI의 모델입니다. 텍스트, 파일 도구, MCP와 자동 요약을 지원하고, 이미지 첨부는 Ollama 모드에서 사용할 수 있습니다.
+
+[Duo의 협업 방식](https://github.com/qqqqdh/duo)을 내장 MCP 도구 두 개로 제공합니다. Ollacode에서 다음처럼 실행하세요.
+
+```text
+/duo plan CSV 가져오기의 오류 처리를 설계하고 담당 파일을 나눠줘
+/duo sprint CSV 가져오기에 빈 행 처리를 구현하고 테스트해줘
+```
+
+`duo_plan`은 Antigravity가 설계와 분담안을 만들고 Codex가 검토합니다. `duo_sprint`는 그 계획에 따라 같은 작업 폴더에서 두 CLI가 순서대로 구현하고 교차 리뷰합니다. 두 번째 CLI가 파일을 변경하면 첫 번째 CLI가 해당 변경을 읽기 전용으로 다시 검토합니다. 명시적 승인과 디스크 변경을 확인하며, 수정이 필요 없을 때는 기존 상태를 검증한 결과가 필요합니다. 수정 도중 중단하면 이미 적용된 변경은 작업 폴더에 남습니다. 결과에서 각 단계의 보고와 실행한 테스트를 확인하세요. Duo가 직접 편집한 파일은 Git diff로 확인하세요. Ollacode의 `/undo`는 Ollacode 자체 편집 도구에 적용됩니다.
+
+MCP 호출 인수 `architect`와 `reviewer`에 `antigravity`, `codex`, `claude` 중 서로 다른 두 이름을 넣어 역할을 바꿀 수 있습니다. 다른 MCP 클라이언트에서는 다음 stdio 설정의 두 경로를 자신의 설치 경로와 작업 폴더로 바꾸세요.
+
+```json
+{
+  "mcpServers": {
+    "duo": {
+      "command": "node",
+      "args": ["C:/Users/user/Desktop/cli/bin/ollacode.js", "duo-mcp", "--root", "C:/work/my-project"]
+    }
+  }
+}
+```
 
 ## 입력 & 단축키
 

@@ -10,6 +10,8 @@ export const HISTORY_FILE = path.join(CONFIG_DIR, 'history');
 export const projectConfigPath = (cwd) => path.join(cwd, '.ollacode', 'config.json');
 
 export const DEFAULT_CONFIG = {
+  provider: 'ollama',
+  providerModels: {},
   model: 'llama3.1:8b',
   ollamaHost: process.env.OLLAMA_HOST
     ? normalizeHost(process.env.OLLAMA_HOST)
@@ -43,6 +45,7 @@ export const DEFAULT_CONFIG = {
     '~/.agents/skills',
   ],
   mcpServers: {
+    duo: { builtin: 'duo' },
     'code-nav': { builtin: 'code-nav' },
     rea: {
       command: 'npx',
@@ -86,8 +89,9 @@ export function loadConfig(cwd) {
   const config = structuredClone(DEFAULT_CONFIG);
   for (const layer of layers) {
     if (!layer) continue;
-    const { mcpServers, ...rest } = layer;
+    const { mcpServers, providerModels, ...rest } = layer;
     Object.assign(config, rest);
+    Object.assign(config.providerModels, providerModels);
     if (mcpServers) {
       for (const [name, srv] of Object.entries(mcpServers)) {
         if (srv === null) delete config.mcpServers[name];
@@ -97,6 +101,11 @@ export function loadConfig(cwd) {
   }
   config.ollamaHost = normalizeHost(config.ollamaHost);
   for (const srv of Object.values(config.mcpServers)) {
+    if (srv.builtin === 'duo') {
+      srv.command = process.execPath;
+      srv.args = [fileURLToPath(new URL('../bin/ollacode.js', import.meta.url)), 'duo-mcp', '--root', cwd];
+      continue;
+    }
     if (srv.builtin !== 'code-nav') continue;
     srv.env = { ...srv.env, OLLACODE_NODE: process.execPath,
       OLLACODE_JS_LSP: fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs')) };

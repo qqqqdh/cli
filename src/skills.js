@@ -183,9 +183,9 @@ export function skillTools(registry) {
         const skill = registry.get(a.name);
         if (!skill) {
           const hits = registry.search(a.name, 5);
-          return hits.length
+          throw new Error(hits.length
             ? `Unknown skill '${a.name}'. Closest matches: ${hits.map((h) => `${h.name} (${h.description.slice(0, 80)})`).join('; ')}. Call load_skill again with one of these names.`
-            : `Unknown skill '${a.name}'. No similar skills found.`;
+            : `Unknown skill '${a.name}'. No similar skills found.`);
         }
         return registry.render(skill, a.arguments ?? '');
       },

@@ -192,16 +192,16 @@ export const builtinTools = [
       const [cmd, args] = process.platform === 'win32'
         ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${a.command}`]]
         : ['bash', ['-lc', a.command]];
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         const child = spawn(cmd, args, { cwd: ctx.cwd, signal: ctx.signal, windowsHide: true });
         let out = '';
         child.stdout.on('data', (d) => (out += d));
         child.stderr.on('data', (d) => (out += d));
         const timer = setTimeout(() => child.kill(), a.timeout_ms ?? 120_000);
-        child.on('error', (e) => { clearTimeout(timer); resolve(`ERROR: ${e.message}`); });
+        child.on('error', (e) => { clearTimeout(timer); reject(e); });
         child.on('close', (code) => {
           clearTimeout(timer);
-          resolve(`${out.trim() || '(no output)'}\n[exit code ${code}]`);
+          resolve({ text: `${out.trim() || '(no output)'}\n[exit code ${code}]`, isError: code !== 0 });
         });
       });
     },
@@ -256,7 +256,7 @@ export function routerTools(mcp) {
       preview: (a) => a.name,
       async run(a) {
         const found = mcp.resolve(a.name);
-        if (!found) return `Unknown tool '${a.name}'. Use mcp_search_tools first.`;
+        if (!found) throw new Error(`Unknown tool '${a.name}'. Use mcp_search_tools first.`);
         const { tool } = found;
         return JSON.stringify({ name: `${found.server}/${tool.name}`, description: tool.description, inputSchema: tool.inputSchema }, null, 1);
       },
@@ -277,11 +277,10 @@ export function routerTools(mcp) {
       preview: (a) => `${a.name} ${JSON.stringify(a.arguments ?? {})}`,
       async run(a, ctx) {
         const found = mcp.resolve(a.name);
-        if (!found) return `Unknown tool '${a.name}'. Use mcp_search_tools first.`;
+        if (!found) throw new Error(`Unknown tool '${a.name}'. Use mcp_search_tools first.`);
         let args = a.arguments ?? {};
         if (typeof args === 'string') args = JSON.parse(args);
-        const res = await mcp.call(found.server, found.tool.name, args, ctx.signal);
-        return res.text;
+        return mcp.call(found.server, found.tool.name, args, ctx.signal);
       },
     },
   ];

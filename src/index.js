@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
@@ -12,7 +13,20 @@ import { findVisionModel } from './images.js';
 import { checkProvider } from './providers.js';
 import { bold, box, cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
 
-const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
+const packageRoot = fileURLToPath(new URL('../', import.meta.url));
+const { version: VERSION, gitHead } = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
+function installedVersion() {
+  const gitDir = path.join(packageRoot, '.git');
+  let commit = gitHead?.slice(0, 7);
+  if (fs.existsSync(gitDir)) {
+    const git = spawnSync('git', ['--git-dir', gitDir, 'rev-parse', '--short=7', 'HEAD'], {
+      cwd: packageRoot, encoding: 'utf8', windowsHide: true, timeout: 1500,
+    });
+    if (git.status === 0) commit = git.stdout.trim();
+  }
+  return /^[\da-f]{7,64}$/i.test(commit ?? '') ? `${VERSION} (${commit})` : VERSION;
+}
 
 const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama · Codex · Claude · Antigravity)
 
@@ -81,7 +95,7 @@ export async function main(argv) {
     allowPositionals: true,
   });
   if (values.help) return println(USAGE);
-  if (values.version) return println(VERSION);
+  if (values.version) return println(installedVersion());
 
   config.provider = checkProvider(values.provider ?? config.provider);
   config.maxTurns = Number(values['max-turns'] ?? config.maxTurns);

@@ -61,6 +61,43 @@ test('identical MCP discoveries between invalid calls cannot keep a request aliv
   assert.equal(f.calls.model, 4);
 });
 
+test('the same missing file stalls after three rounds and offers a directory lookup', async t => {
+  const f = await fixture(t, n => ({ tool_calls: [
+    tool('read_file', { path: n % 2 ? 'missing.txt' : './missing.txt', offset: n }),
+  ] }));
+  assert.equal((await f.run('read the file'))?.stopped, 'stalled');
+  assert.equal(f.calls.model, 3);
+  const first = f.agent.messages.find(m => m.role === 'tool');
+  assert.match(first.content, /ENOENT/);
+  assert.match(first.content, /list_dir/);
+});
+
+test('different failed paths and a successful directory lookup let the model recover', async t => {
+  const missing = tool('read_file', { path: 'missing.txt' });
+  const rounds = [
+    [missing], [missing], [tool('read_file', { path: 'other.txt' })],
+    [missing, tool('list_dir', {})], [missing], [missing], [tool('read_file', { path: 'actual.txt' })],
+  ];
+  const f = await fixture(t, (n, messages) => rounds[n - 1]
+    ? { tool_calls: rounds[n - 1] } : { content: messages.at(-1).content });
+  await fs.writeFile(path.join(f.cwd, 'actual.txt'), 'found the file');
+  assert.equal(await f.run('find the file'), undefined);
+  assert.match(f.agent.lastAssistantText(), /found the file/);
+  assert.equal(f.calls.model, 8);
+});
+
+test('MCP error status distinguishes repeated failures from identical successful text', async t => {
+  const f = await fixture(t, () => ({ tool_calls: [tool('mcp_call_tool', { name: 'catalog/lookup', arguments: {} })] }), 5);
+  f.agent.mcp.resolve = () => ({ server: 'catalog', tool: { name: 'lookup', annotations: { readOnlyHint: true } } });
+  let isError = true;
+  f.agent.mcp.call = async () => ({ text: 'ERROR: example text', isError });
+  assert.equal((await f.run('lookup'))?.stopped, 'stalled');
+  assert.equal(f.calls.model, 3);
+  isError = false;
+  assert.equal((await f.run('lookup again'))?.stopped, 'limit');
+  assert.equal(f.calls.model, 8);
+});
+
 test('missing write content cannot overwrite an existing file, and an explicit empty string is valid', async t => {
   const f = await fixture(t, n => n === 1 ? { tool_calls: [tool('write_file', { path: 'notes.txt' })] } : { content: 'done' });
   await fs.writeFile(path.join(f.cwd, 'notes.txt'), 'keep');
@@ -73,6 +110,13 @@ test('missing write content cannot overwrite an existing file, and an explicit e
   await f.run('empty notes');
   assert.equal(await fs.readFile(path.join(f.cwd, 'notes.txt'), 'utf8'), '');
   assert.equal(f.calls.confirm, 1);
+});
+
+test('a repeated nonzero shell exit stalls and the exit code reaches the model', async t => {
+  const f = await fixture(t, () => ({ tool_calls: [tool('run_shell', { command: 'exit 7' })] }));
+  assert.equal((await f.run('run the command'))?.stopped, 'stalled');
+  assert.equal(f.calls.model, 3);
+  assert.match(f.agent.messages.find(m => m.role === 'tool').content, /\[exit code 7\]/);
 });
 
 test('useful tool calls in a batch make progress, the budget is per request, and the last round can finish', async t => {

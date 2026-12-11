@@ -101,8 +101,8 @@ export function imageTool(config) {
     preview: (a) => `${a.path}${a.question ? ` — ${a.question}` : ''}`,
     async run(a, ctx) {
       const file = path.resolve(ctx.cwd, a.path);
-      if (!isImagePath(file)) return `ERROR: not a supported image type: ${a.path}`;
-      if (!fs.existsSync(file)) return `ERROR: file not found: ${file}. Only call view_image for image files that exist (use glob to find them).`;
+      if (!isImagePath(file)) throw new Error(`not a supported image type: ${a.path}`);
+      if (!fs.existsSync(file)) throw new Error(`file not found: ${file}. Only call view_image for image files that exist (use glob to find them).`);
       const { model, text } = await describeImages({ config, files: [file], prompt: a.question, signal: ctx.signal });
       return `[${model}이(가) 본 ${path.basename(file)}]\n${text}`;
     },

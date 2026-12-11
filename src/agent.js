@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { chatStream, modelCapabilities, OllamaError, ollamaFetch } from './ollama.js';
 import { cliChat } from './providers.js';
 import { builtinTools, routerTools } from './tools.js';
@@ -419,6 +420,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const { defs, handlers } = this.snapshot.tools;
     let tools = defs;
     const discoveries = new Set();
+    const failures = [];
     let stalledRounds = 0;
     const stop = (reason, message) => {
       this.messages.push({ role: 'assistant', content: message });
@@ -508,6 +510,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       }
 
       let progressed = false;
+      let newFailure = false;
       for (const { call, error } of batch) {
         if (signal.aborted) return;
         const { name, arguments: args } = call.function;
@@ -517,8 +520,17 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
           result = 'ERROR: ' + invalid;
           println(yellow(`  ⎿ ${name} 호출 오류: ${invalid}`));
         } else {
-          result = await this.executeTool(name, args, handlers, signal);
-          if (name === 'mcp_search_tools' || name === 'mcp_get_tool_schema') {
+          const outcome = await this.executeTool(name, args, handlers, signal);
+          result = outcome.text;
+          if (outcome.isError) {
+            // Changing a line offset cannot fix an unreadable file.
+            const input = name === 'read_file' ? path.resolve(this.cwd, args.path) : args;
+            const failure = { name, input, result };
+            if (!failures.some(previous => isDeepStrictEqual(previous, failure))) {
+              failures.push(failure);
+              newFailure = true;
+            }
+          } else if (name === 'mcp_search_tools' || name === 'mcp_get_tool_schema') {
             const key = JSON.stringify([name, args.query ?? args.name, args.limit, result]);
             if (!discoveries.has(key)) progressed = true;
             discoveries.add(key);
@@ -529,7 +541,12 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         }
         this.messages.push({ role: 'tool', tool_name: name, content: String(result ?? '') });
       }
-      stalledRounds = progressed ? 0 : stalledRounds + 1;
+      if (progressed) {
+        stalledRounds = 0;
+        failures.length = 0;
+      } else {
+        stalledRounds = newFailure ? 1 : stalledRounds + 1;
+      }
       if (stalledRounds >= 3) {
         return stop('stalled', `도구 호출 오류 또는 동일한 MCP 조회 결과가 3라운드 연속 반복되어 요청을 중단했습니다 (${turn + 1}/${this.config.maxTurns}라운드). 마지막 도구: ${batch.at(-1).call.function.name}.`);
       }
@@ -539,7 +556,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
 
   async executeTool(name, args, handlers, signal) {
     const h = handlers.get(name);
-    if (!h) return `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}`;
+    if (!h) return { isError: true, text: `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}` };
 
     // Decide what we're really about to run (router calls are judged by their target tool).
     let label = name, preview, readOnly, edits = false;
@@ -568,7 +585,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         diff.created = editPlan.before === null;
       } catch (e) {
         println(red(`  ⎿ 오류: ${oneLine(e.message, 200)}`));
-        return `ERROR: ${e.message}`;
+        return { isError: true, text: `ERROR: ${e.message}` };
       }
     }
 
@@ -580,13 +597,12 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       if (answer.always) this.alwaysAllow.add(label);
       if (!answer.allow) {
         println(red('  ⎿ 거부됨') + (answer.reason ? gray(` — ${answer.reason}`) : ''));
-        return `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.`;
+        return { isError: true, text: `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.` };
       }
     }
 
     const spin = spinner(`${label} 실행 중`);
     try {
-      let out;
       const ctx = {
         cwd: this.cwd,
         signal,
@@ -596,21 +612,26 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
           this.undoStack.at(-1)?.push({ path: p, before });
         },
       };
-      if (h.kind === 'mcp') out = (await this.mcp.call(h.server, h.tool.name, args, signal)).text;
-      else out = await h.tool.run(args, ctx);
+      const output = h.kind === 'mcp'
+        ? await this.mcp.call(h.server, h.tool.name, args, signal)
+        : await h.tool.run(args, ctx);
+      const result = typeof output === 'string' ? { text: output } : output;
       spin.stop();
       if (diff) {
         println(gray(`  ⎿ ${diff.created ? '새 파일' : '수정'} ${green(`+${diff.added}`)} ${red(`-${diff.removed}`)}`));
         if (auto) for (const l of diff.lines.slice(0, 16)) println(`    ${l}`);
       } else {
-        println(gray(`  ⎿ ${oneLine(out, 140)}${out.length > 140 ? ` (${out.length} chars)` : ''}`));
+        println(gray(`  ⎿ ${oneLine(result.text, 140)}${result.text.length > 140 ? ` (${result.text.length} chars)` : ''}`));
       }
-      return out;
+      return result;
     } catch (e) {
       spin.stop();
-      const msg = e.name === 'AbortError' ? 'Interrupted by user' : e.message;
+      let msg = e.name === 'AbortError' ? 'Interrupted by user' : e.message;
+      if (name === 'read_file' && ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(e.code)) {
+        msg += ' Use list_dir({"path":"."}) to locate the file before retrying read_file.';
+      }
       println(red(`  ⎿ 오류: ${oneLine(msg, 200)}`));
-      return `ERROR: ${msg}`;
+      return { isError: true, text: `ERROR: ${msg}` };
     }
   }
 

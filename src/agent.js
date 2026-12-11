@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { chatStream, modelCapabilities, OllamaError, ollamaFetch } from './ollama.js';
 import { cliChat } from './providers.js';
 import { builtinTools, routerTools } from './tools.js';
+import { parseToolCall, toolInputError } from './toolCalls.js';
 import { skillTools, parseFrontmatter } from './skills.js';
 import { imageTool, describeImages, readImageBase64, noVisionModelMessage } from './images.js';
 import { MarkdownStream, ThinkingStream } from './markdown.js';
@@ -159,7 +161,7 @@ export class Agent {
     if (fast) {
       s.base = `You are ollacode, a CLI coding agent. Work dir: ${this.cwd} (${process.platform}, shell: ${shell}).
 Use tools to read files before editing; never guess file contents. Be brief. Reply in the user's language.`;
-      s.mcp = servers.length ? `MCP servers (start on first use): ${servers.map((n) => `${n} (${this.serverAbout(n)})`).join(', ')}. Find tools with mcp_search_tools, then mcp_get_tool_schema, then mcp_call_tool.` : '';
+      s.mcp = servers.length ? `Use list_dir, read_file and write_file directly for project files. MCP servers (start on first use): ${servers.map((n) => `${n} (${this.serverAbout(n)})`).join(', ')}. For external tools, search by query, get the schema, then call by name.` : '';
       s.skills = this.skillsLine();
       s.rules = '';
     } else {
@@ -172,7 +174,7 @@ You help the user with software engineering and reverse-engineering tasks by cal
 - Date: ${new Date().toISOString().slice(0, 10)}`;
       s.mcp = servers.length ? `# MCP servers
 ${servers.map((n) => `- ${n}: ${this.serverAbout(n)}`).join('\n')}
-Servers start automatically on first use. Discover their tools with mcp_search_tools, read a tool's schema with mcp_get_tool_schema, then call it with mcp_call_tool.${servers.includes('rea') ? `
+Use list_dir, read_file and write_file directly for project files. For external tools, search with mcp_search_tools({"query":"keywords"}), read the schema with mcp_get_tool_schema, then call mcp_call_tool with the target name and arguments.${servers.includes('rea') ? `
 REA (Reverse Engineer Anything) inspects native binaries, JavaScript/Electron apps, .NET assemblies, APKs,
 websites and more without source code. Load the "reverse-engineer" skill before reverse-engineering work.
 Pass absolute paths. Report evidence and unknowns REA returns; do not invent findings.` : ''}` : '';
@@ -417,6 +419,14 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     this.undoStack.push([]);
     const { defs, handlers } = this.snapshot.tools;
     let tools = defs;
+    const discoveries = new Set();
+    const failures = [];
+    let stalledRounds = 0;
+    const stop = (reason, message) => {
+      this.messages.push({ role: 'assistant', content: message });
+      println(yellow('⚠ ' + message));
+      return { stopped: reason };
+    };
 
     for (let turn = 0; turn < this.config.maxTurns; turn++) {
       let content = '', toolCalls = [], stats;
@@ -484,7 +494,8 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       }
 
       const assistant = { role: 'assistant', content };
-      if (toolCalls.length) assistant.tool_calls = toolCalls;
+      const batch = toolCalls.map(parseToolCall);
+      if (batch.length) assistant.tool_calls = batch.map(item => item.call);
       this.messages.push(assistant);
 
       if (!toolCalls.length) {
@@ -498,21 +509,54 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         return;
       }
 
-      for (const call of toolCalls) {
+      let progressed = false;
+      let newFailure = false;
+      for (const { call, error } of batch) {
         if (signal.aborted) return;
-        const name = call.function?.name;
-        let args = call.function?.arguments ?? {};
-        if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
-        const result = await this.executeTool(name, args, handlers, signal);
+        const { name, arguments: args } = call.function;
+        const invalid = error || toolInputError(name, args, handlers, this.mcp);
+        let result;
+        if (invalid) {
+          result = 'ERROR: ' + invalid;
+          println(yellow(`  ⎿ ${name} 호출 오류: ${invalid}`));
+        } else {
+          const outcome = await this.executeTool(name, args, handlers, signal);
+          result = outcome.text;
+          if (outcome.isError) {
+            // Changing a line offset cannot fix an unreadable file.
+            const input = name === 'read_file' ? path.resolve(this.cwd, args.path) : args;
+            const failure = { name, input, result };
+            if (!failures.some(previous => isDeepStrictEqual(previous, failure))) {
+              failures.push(failure);
+              newFailure = true;
+            }
+          } else if (name === 'mcp_search_tools' || name === 'mcp_get_tool_schema') {
+            const key = JSON.stringify([name, args.query ?? args.name, args.limit, result]);
+            if (!discoveries.has(key)) progressed = true;
+            discoveries.add(key);
+          } else {
+            progressed = true;
+            discoveries.clear();
+          }
+        }
         this.messages.push({ role: 'tool', tool_name: name, content: String(result ?? '') });
       }
+      if (progressed) {
+        stalledRounds = 0;
+        failures.length = 0;
+      } else {
+        stalledRounds = newFailure ? 1 : stalledRounds + 1;
+      }
+      if (stalledRounds >= 3) {
+        return stop('stalled', `도구 호출 오류 또는 동일한 MCP 조회 결과가 3라운드 연속 반복되어 요청을 중단했습니다 (${turn + 1}/${this.config.maxTurns}라운드). 마지막 도구: ${batch.at(-1).call.function.name}.`);
+      }
     }
-    println(yellow(`⚠ 최대 턴 수(${this.config.maxTurns})에 도달했습니다.`));
+    return stop('limit', `요청당 모델 응답 한도(${this.config.maxTurns}라운드)에 도달해 작업을 멈췄습니다. 대화형 모드에서는 “계속”을 입력해 이어갈 수 있습니다.`);
   }
 
   async executeTool(name, args, handlers, signal) {
     const h = handlers.get(name);
-    if (!h) return `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}`;
+    if (!h) return { isError: true, text: `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}` };
 
     // Decide what we're really about to run (router calls are judged by their target tool).
     let label = name, preview, readOnly, edits = false;
@@ -541,7 +585,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         diff.created = editPlan.before === null;
       } catch (e) {
         println(red(`  ⎿ 오류: ${oneLine(e.message, 200)}`));
-        return `ERROR: ${e.message}`;
+        return { isError: true, text: `ERROR: ${e.message}` };
       }
     }
 
@@ -553,13 +597,12 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       if (answer.always) this.alwaysAllow.add(label);
       if (!answer.allow) {
         println(red('  ⎿ 거부됨') + (answer.reason ? gray(` — ${answer.reason}`) : ''));
-        return `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.`;
+        return { isError: true, text: `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.` };
       }
     }
 
     const spin = spinner(`${label} 실행 중`);
     try {
-      let out;
       const ctx = {
         cwd: this.cwd,
         signal,
@@ -569,21 +612,26 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
           this.undoStack.at(-1)?.push({ path: p, before });
         },
       };
-      if (h.kind === 'mcp') out = (await this.mcp.call(h.server, h.tool.name, args, signal)).text;
-      else out = await h.tool.run(args, ctx);
+      const output = h.kind === 'mcp'
+        ? await this.mcp.call(h.server, h.tool.name, args, signal)
+        : await h.tool.run(args, ctx);
+      const result = typeof output === 'string' ? { text: output } : output;
       spin.stop();
       if (diff) {
         println(gray(`  ⎿ ${diff.created ? '새 파일' : '수정'} ${green(`+${diff.added}`)} ${red(`-${diff.removed}`)}`));
         if (auto) for (const l of diff.lines.slice(0, 16)) println(`    ${l}`);
       } else {
-        println(gray(`  ⎿ ${oneLine(out, 140)}${out.length > 140 ? ` (${out.length} chars)` : ''}`));
+        println(gray(`  ⎿ ${oneLine(result.text, 140)}${result.text.length > 140 ? ` (${result.text.length} chars)` : ''}`));
       }
-      return out;
+      return result;
     } catch (e) {
       spin.stop();
-      const msg = e.name === 'AbortError' ? 'Interrupted by user' : e.message;
+      let msg = e.name === 'AbortError' ? 'Interrupted by user' : e.message;
+      if (name === 'read_file' && ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(e.code)) {
+        msg += ' Use list_dir({"path":"."}) to locate the file before retrying read_file.';
+      }
       println(red(`  ⎿ 오류: ${oneLine(msg, 200)}`));
-      return `ERROR: ${msg}`;
+      return { isError: true, text: `ERROR: ${msg}` };
     }
   }
 

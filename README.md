@@ -1,30 +1,38 @@
-# ollacode
+# Ollacode
 
-Ollama, Codex, Claude Code, Antigravity 중 하나를 선택해 사용하는 코딩 에이전트 CLI입니다.
+터미널에서 프로젝트 파일을 읽고 수정하는 코딩 에이전트입니다. Ollama 로컬 모델, Codex, Claude Code, Antigravity 중 하나로 대화하거나 Duo로 두 모델에 구현과 리뷰를 나눠 맡길 수 있습니다.
 
 - **편의 기능**: `/` 명령 메뉴, `@` 파일 첨부, `!` 셸, `#` 메모, 권한 모드, diff 미리보기, 되돌리기, 대화 이어하기
 - **이미지 읽기**: 스크린샷·사진·다이어그램·OCR (로컬 비전 모델 자동 선택)
-- **MCP 다중 연결**: 내장 코드 탐색 `code-nav`와 [REA](https://github.com/morluto/rea)를 필요할 때 연결합니다. 프리셋, Claude Code/Codex/agy 설정 가져오기, HTTP/SSE도 지원합니다.
+- **MCP 다중 연결**: 내장 Duo 협업 서버, 코드 탐색 서버 `code-nav`, [REA](https://github.com/morluto/rea)를 필요할 때 연결합니다. 프리셋, Claude Code/Codex/agy 설정 가져오기, HTTP/SSE도 지원합니다.
 - **스킬**: `SKILL.md` 형식(Claude Code·Codex·agy 공통). 번들 스킬 + 내 스킬 + 다른 에이전트 스킬 폴더 공유
 - **🐴 Ponytail**: "게으른 시니어 개발자" 모드 ([DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT)
 
-## 설치 및 실행
+## 설치 및 첫 실행
+
+Git과 Node.js 22.19.0 이상을 준비한 뒤 다음 명령을 실행하세요.
 
 ```powershell
-cd C:\Users\user\Desktop\cli
-npm install
-npm link                          # 'ollacode' 명령 전역 등록
-
-ollacode                          # 대화형 모드
-ollacode "이 프로젝트 설명해줘"     # 첫 메시지와 함께 시작
-ollacode -c                       # 마지막 대화 이어하기
-ollacode --resume                 # 이어할 대화 선택
-ollacode -m qwen3:14b             # 모델 지정
-ollacode -i error.png "이 오류 고쳐줘"   # 이미지 첨부
-ollacode -p "질문"                # 한 번만 실행 (스크립트/파이프용)
+git clone https://github.com/qqqqdh/cli.git
+cd cli
+npm ci
+npm link
+ollacode --version
 ```
 
-Node.js 22 이상이 필요합니다. 기본 모드는 Ollama를 사용합니다. REA는 Node `^22.23.4 || ^24.22.1 || >=26.12.1`을 권장합니다.
+로컬 모델을 쓰려면 Ollama를 실행한 뒤 `ollama pull llama3.1:8b`로 기본 모델을 한 번 내려받으세요. 작업할 프로젝트 폴더에서 `ollacode "현재 폴더의 파일 목록을 보여줘"`를 실행하면 첫 대화가 열립니다.
+
+Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `ollacode --provider codex`를 실행하세요.
+
+| 하려는 일 | 명령 |
+| --- | --- |
+| 새 대화 시작 | `ollacode` |
+| 마지막 대화 이어가기 / 저장된 대화 선택 | `ollacode -c` / `ollacode --resume` |
+| 설치된 Ollama 모델 지정 | `ollacode -m qwen3:14b` |
+| 이미지와 함께 질문 | `ollacode -i error.png "이 오류를 설명해줘"` |
+| 응답 한 번 받고 종료 | `ollacode -p "이 프로젝트를 설명해줘"` |
+
+현재 패키지 버전은 `0.4.0`입니다. 아래의 Duo 로컬 모델 조합과 `--max-turns`는 개발 브랜치에 추가된 기능입니다. 같은 버전 번호라도 지원 옵션은 다를 수 있습니다. `ollacode --version`은 설치본의 커밋을 확인할 수 있으면 `0.4.0 (커밋번호)` 형식으로 표시합니다. 실행 옵션은 `ollacode --help`에서 확인하세요.
 
 ## AI 선택과 Duo 협업
 
@@ -40,14 +48,21 @@ ollacode --provider antigravity
 
 [Duo의 협업 방식](https://github.com/qqqqdh/duo)을 내장 MCP 도구 두 개로 제공합니다. Ollacode에서 다음처럼 실행하세요.
 
+기본 조합은 Antigravity(설계)와 Codex(리뷰)입니다. 두 CLI에 로그인한 뒤 대화창에서 실행하세요.
+
 ```text
 /duo plan CSV 가져오기의 오류 처리를 설계하고 담당 파일을 나눠줘
 /duo sprint CSV 가져오기에 빈 행 처리를 구현하고 테스트해줘
+```
+
+로컬 모델을 포함하려면 역할 옵션을 요청 문장 앞에 둡니다. `ollama list`로 설치된 모델명을 확인하고 아래 예시에서 바꿔 쓰세요.
+
+```text
 /duo sprint --architect ollama/gemma3:4b --reviewer ollama/llama3.1:8b 사용 예제와 README를 나눠 작성해줘
 /duo sprint --architect ollama/gemma3:4b --reviewer codex CSV 파서와 테스트를 나눠 작성해줘
 ```
 
-`duo_plan`에서는 설계 담당자가 작업을 나누고 리뷰 담당자가 계획을 검토합니다. `duo_sprint`에서는 두 담당자가 같은 폴더에서 순서대로 구현합니다. 리뷰 담당자가 파일을 변경하면 설계 담당자가 최종 파일을 읽기 전용으로 다시 검토합니다. 기본 조합은 Antigravity와 Codex입니다. 이미 요구를 충족한 작업에는 별도 검증 근거가 필요합니다. 중단한 스프린트의 부분 변경은 작업 폴더에 남으므로 Git diff로 확인하세요.
+`duo_plan`에서는 설계 담당자가 작업을 나누고 리뷰 담당자가 계획을 검토합니다. `duo_sprint`에서는 두 담당자가 같은 폴더에서 순서대로 구현합니다. 리뷰 담당자가 파일을 변경하면 설계 담당자가 최종 파일을 읽기 전용으로 다시 검토합니다. 이미 요구를 충족한 작업에는 별도 검증 근거가 필요합니다. 중단한 스프린트의 부분 변경은 작업 폴더에 남으므로 Git diff로 확인하세요.
 
 MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"예제와 README를 나눠 작성해줘","architect":"codex","reviewer":"ollama/gemma3:4b"}`로 호출하면 Codex가 설계를 맡습니다. 클라우드 CLI는 `codex`, `claude`, `antigravity`를 지원하며 `제공자/모델명`으로 모델을 지정할 수 있습니다. Ollama는 `ollama list`에 있는 모델명을 `ollama/` 뒤에 붙이세요. 같은 로컬 모델을 두 역할에 지정하면 역할마다 독립된 요청을 보냅니다.
 
@@ -60,7 +75,7 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
   "mcpServers": {
     "duo": {
       "command": "node",
-      "args": ["C:/Users/user/Desktop/cli/bin/ollacode.js", "duo-mcp", "--root", "C:/work/my-project"]
+      "args": ["C:/work/cli/bin/ollacode.js", "duo-mcp", "--root", "C:/work/my-project"]
     }
   }
 }
@@ -106,6 +121,8 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
 | `/image [경로]` | 이미지 첨부 (경로 없으면 클립보드 이미지 — Win+Shift+S 캡처 후 사용) |
 | `/attachments` | 첨부 대기 중인 이미지 이름과 폴더를 확인하고 개별 제거 |
 | `/model [이름]`, `/models` | 모델 선택 창 / 목록 |
+| `/provider [이름]` | 사용할 AI를 선택하고 새 대화 시작 |
+| `/duo plan …`, `/duo sprint …` | 두 모델로 계획 검토 / 구현과 리뷰 |
 | `/permissions`, `/yolo` | 권한 모드 설정 |
 | `/fast [on\|off\|default on\|off]` | ⚡ 빠른 모드 (저사양 PC용) |
 | `/mcp …` | MCP 서버 관리 |
@@ -118,7 +135,7 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
 
 읽기 전용 도구는 자동 실행됩니다. 그 외에는 화살표 선택 창이 뜹니다:
 `1. 예` · `2. 이번 세션 동안 허용` · `3. 아니요, 다르게 하라고 알려주기`.
-파일 편집은 **실행 전에 색깔 diff**를 보여주고, 실행 후에는 `/undo` 로 되돌릴 수 있습니다.
+`write_file`과 `edit_file`의 승인 창에서는 변경 전후의 diff를 보여줍니다. 두 도구로 바꾼 파일은 `/undo`로 되돌릴 수 있습니다. 셸이나 Duo가 수정한 파일은 작업 폴더의 Git diff에서 확인하세요.
 승인 창 첫 줄에서 파일명과 추가·삭제 줄 수를 확인하세요. **전체 변경 보기**에서는 방향키와 PgUp/PgDn으로 모든 변경 줄을 읽고 Esc로 같은 승인 창에 돌아옵니다.
 
 ## 🖼 이미지 읽기
@@ -142,11 +159,13 @@ ollacode mcp add fs -- npx -y @modelcontextprotocol/server-filesystem C:/work
 ollacode mcp add api --url https://example.com/mcp -H "Authorization: Bearer TOKEN"
 ollacode mcp add mytool -s project -e API_KEY=xxx -- node server.js   # 이 프로젝트에만
 ollacode mcp import codex                      # claude | codex | agy | all
-ollacode mcp disable rea / enable rea / remove fs / get rea
+ollacode mcp disable rea
+ollacode mcp enable rea
+ollacode mcp get rea
 ```
 
-대화 중에는 `/mcp …` (즉시 연결/해제, `/mcp reconnect <이름>`). 프리셋: `rea`, `filesystem`, `memory`,
-`sequential-thinking`, `playwright`, `chrome-devtools`, `context7`, `everything`.
+대화 중에는 `/mcp …` (즉시 연결/해제, `/mcp reconnect <이름>`). 프리셋에는 `duo`, `code-nav`, `rea`, `filesystem`, `memory`,
+`sequential-thinking`, `playwright`, `chrome-devtools`, `context7`, `everything`이 있습니다.
 도구가 많은 서버(REA 200개 이상)는 `mcp_search_tools → mcp_get_tool_schema → mcp_call_tool` 라우터로 접근해 컨텍스트를 아낍니다.
 
 ## 스킬
@@ -176,7 +195,9 @@ ollacode mcp disable rea / enable rea / remove fs / get rea
 
 ```json
 {
+  "provider": "ollama",
   "model": "llama3.1:8b",
+  "maxTurns": 30,
   "visionModel": null,
   "ollamaHost": "http://127.0.0.1:11434",
   "numCtx": 16384,
@@ -194,18 +215,28 @@ ollacode mcp disable rea / enable rea / remove fs / get rea
   "directToolLimit": 20,
   "maxDirectTools": 30,
   "maxToolResultChars": 12000,
-  "externalSkillDirs": ["~/.claude/skills", "~/.codex/skills", "~/.gemini/skills", "~/.agents/skills"],
-  "mcpServers": { "rea": { "command": "npx", "args": ["-y", "rea-agents", "mcp"] } }
+  "externalSkillDirs": ["~/.claude/skills", "~/.codex/skills", "~/.gemini/skills", "~/.agents/skills"]
 }
 ```
 
 `permissionMode`: `ask` | `acceptEdits` | `auto`. 데이터 위치: `~/.ollacode/` (sessions, history.jsonl, images, AGENTS.md).
 
+## 요청이 중단됐을 때
+
+한 라운드는 모델이 보낸 응답 한 번입니다. 한 응답이 도구를 여러 개 호출해도 1라운드로 셉니다. `thinking` 미지원 안내가 나오면 Ollacode가 해당 옵션을 끄고 같은 라운드를 다시 시도합니다.
+
+| 중단 사유 | 이어가는 방법 |
+| --- | --- |
+| 요청당 한도 도달(기본 30라운드) | 대화창에 `계속`을 입력합니다. 긴 작업을 시작할 때는 `ollacode --max-turns 60`으로 한도를 정할 수 있습니다. 프로젝트 기본값은 `.ollacode/config.json`의 `maxTurns`입니다. |
+| 잘못된 도구 호출, 같은 실행 오류 또는 같은 MCP 조회 결과만 3라운드 연속 발생 | 마지막 오류에 나온 인수나 도구 이름을 확인합니다. 파일을 찾지 못하면 모델에 `list_dir`로 경로를 확인하라는 안내가 전달됩니다. 경로를 고쳐 읽기에 성공하면 작업을 이어갑니다. |
+
+`-p`로 실행할 때 위 두 경우의 종료 코드는 `2`입니다. PowerShell에서는 명령 직후 `$LASTEXITCODE`로 확인할 수 있습니다.
+
 ## 긴 대화와 도구 출력의 자동 요약
 
 예상 입력이 컨텍스트의 75%에 닿으면 다음 답변을 요청하기 전에 이전 대화를 요약합니다. 도구 설명도 입력 크기에 포함하며, 최근 대화와 현재 질문은 우선 보존합니다. 한 질문에서 도구를 여러 번 썼다면 마지막 호출과 그 결과를 함께 유지합니다.
 
-긴 도구 결과는 처음 사용할 때 요약하고 이후 요청에서 재사용합니다. 기본 기준은 일반 모드 12,000자, 빠른 모드 3,000자이며 작은 컨텍스트에서는 더 낮아집니다. 직접 실행한 `!` 셸 명령도 다음 메시지에 첨부하기 전에 긴 출력을 줄입니다. 요약에는 현재 설정한 Ollama 모델을 사용하며, 요약 요청도 토큰을 사용합니다. 실패하거나 60초가 지나면 원문의 앞뒤와 오류 줄을 중심으로 발췌합니다.
+긴 도구 결과는 처음 사용할 때 요약하고 이후 요청에서 재사용합니다. 기본 기준은 일반 모드 12,000자, 빠른 모드 3,000자이며 작은 컨텍스트에서는 더 낮아집니다. 직접 실행한 `!` 셸 명령도 다음 메시지에 첨부하기 전에 긴 출력을 줄입니다. 요약도 현재 대화에서 선택한 제공자와 모델에 요청하므로 토큰을 사용합니다. 실패하거나 60초가 지나면 원문의 앞뒤와 오류 줄을 중심으로 발췌합니다.
 
 세션 파일에는 대화 및 모델이 호출한 도구의 원문과 요약을 함께 보관합니다. `/resume`은 저장된 요약을 재사용하며, `/status`에서 현재 입력 크기 추정치를 볼 수 있습니다. 특정 주제에 초점을 맞추려면 `/compact [초점]`을 사용하세요.
 
@@ -271,6 +302,9 @@ src/sessions.js     대화 저장/이어하기/내보내기
 src/files.js        @ 파일 인덱스와 첨부
 src/images.js       비전 모델 선택, 이미지 설명, 클립보드 이미지
 src/ollama.js       Ollama 클라이언트
+src/providers.js    Codex, Claude Code, Antigravity CLI 연결
+src/duo.js, duoRoles.js, duoLocal.js   Duo MCP 단계 실행, 역할 선택, 로컬 모델 작업
+src/toolCalls.js    도구 호출 이름과 인수 검증
 src/mcp.js, mcpConfig.js, mcpCommands.js   MCP 연결/설정/명령
 src/skills.js       스킬 탐색/로드
 src/tools.js        내장 도구

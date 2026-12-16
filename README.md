@@ -8,6 +8,18 @@
 - **스킬**: `SKILL.md` 형식(Claude Code·Codex·agy 공통). 번들 스킬 + 내 스킬 + 다른 에이전트 스킬 폴더 공유
 - **🐴 Ponytail**: "게으른 시니어 개발자" 모드 ([DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT)
 
+## 편집을 승인하고 한 요청을 되돌리는 과정
+
+승인 모드에서는 모델이 바꾸려는 줄을 먼저 봅니다. 거절 사유는 다음 모델 응답에 전달하고, 승인한 파일은 쓰기 직전의 내용을 요청별로 보관합니다. [승인 및 원본 보관 코드](https://github.com/qqqqdh/cli/blob/805fe9cb67a80b02c075e9ef2308e826582e2ba4/src/agent.js#L571-L616)
+
+| 검색 기본값을 10개에서 20개로 바꾸는 예제 | 디스크에서 확인한 결과 |
+| --- | --- |
+| 검색 상한 100개까지 20개로 바꾸는 제안을 거절 | 상한 100개 유지 |
+| 기본값을 정의한 코드와 도움말 변경을 승인 | 두 파일의 기본값 모두 20개 |
+| 같은 요청에서 `/undo`를 한 번 실행 | 두 파일 모두 편집 전 원본과 바이트 단위로 일치 |
+
+이 예제는 모델 응답을 고정해 승인·거절과 실제 파일 복구를 확인한 결과입니다. 별도의 회귀 테스트에서는 텍스트가 같아도 줄바꿈이 CRLF에서 LF로 바뀌면 승인 화면에 삭제 1줄·추가 1줄이 표시되는지 검사합니다. [요청 단위 복구 코드](https://github.com/qqqqdh/cli/blob/805fe9cb67a80b02c075e9ef2308e826582e2ba4/src/agent.js#L638-L650) · [줄바꿈 회귀 테스트](https://github.com/qqqqdh/cli/blob/805fe9cb67a80b02c075e9ef2308e826582e2ba4/test/editor.test.js#L118-L135)
+
 ## 설치 및 첫 실행
 
 Git과 Node.js 22.19.0 이상을 준비한 뒤 다음 명령을 실행하세요.

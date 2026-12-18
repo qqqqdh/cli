@@ -1,0 +1,20 @@
+{
+  "name": "skueat-search-experiment",
+  "private": true,
+  "scripts": {
+    "data": "node prepare.cjs",
+    "check": "tsc app.tsx --target es2022 --module commonjs --jsx react-jsx --strict --skipLibCheck --resolveJsonModule --esModuleInterop --noEmit",
+    "build": "npm run data && npm run check && node build.cjs",
+    "test": "npm run build && node test.cjs",
+    "static": "npm run data && tsc static/places.tsx --target es2022 --module commonjs --jsx react-jsx --strict --skipLibCheck && cd static && node places.js && node check.cjs"
+  },
+  "dependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.25.12",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3"
+  }
+}

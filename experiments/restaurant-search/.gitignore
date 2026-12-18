@@ -1,0 +1,7 @@
+node_modules/
+restaurants.json
+index.html
+*.png
+static/site/
+static/places.js
+original.html

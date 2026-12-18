@@ -8,6 +8,8 @@
 - **스킬**: `SKILL.md` 형식(Claude Code·Codex·agy 공통). 번들 스킬 + 내 스킬 + 다른 에이전트 스킬 폴더 공유
 - **🐴 Ponytail**: "게으른 시니어 개발자" 모드 ([DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT)
 
+[설치 및 첫 실행](#설치-및-첫-실행) · [AI 선택과 Duo 협업](#ai-선택과-duo-협업) · [권한과 파일 편집](#권한과-파일-편집) · [MCP 서버 관리](#mcp-서버-관리) · [요청이 중단됐을 때](#요청이-중단됐을-때)
+
 ## 편집을 승인하고 한 요청을 되돌리는 과정
 
 승인 모드에서는 모델이 바꾸려는 줄을 먼저 봅니다. 거절 사유는 다음 모델 응답에 전달하고, 승인한 파일은 쓰기 직전의 내용을 요청별로 보관합니다. [승인 및 원본 보관 코드](https://github.com/qqqqdh/cli/blob/805fe9cb67a80b02c075e9ef2308e826582e2ba4/src/agent.js#L571-L616)
@@ -107,7 +109,7 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
 }
 ```
 
-## 입력 & 단축키
+## 입력과 단축키
 
 | 입력 | 기능 |
 | --- | --- |
@@ -164,7 +166,7 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
 `write_file`과 `edit_file`의 승인 창에서는 변경 전후의 diff를 보여줍니다. 두 도구로 바꾼 파일은 `/undo`로 되돌릴 수 있습니다. 셸이나 Duo가 수정한 파일은 작업 폴더의 Git diff에서 확인하세요.
 승인 창 첫 줄에서 파일명과 추가·삭제 줄 수를 확인하세요. **전체 변경 보기**에서는 방향키와 PgUp/PgDn으로 모든 변경 줄을 읽고 Esc로 같은 승인 창에 돌아옵니다.
 
-## 🖼 이미지 읽기
+## 이미지 읽기
 
 - `@screenshot.png` 또는 `/image`(클립보드)로 첨부하거나, 모델이 `view_image` 도구로 직접 봅니다.
 - 현재 모델이 비전 지원이면 이미지를 그대로 전달하고, 아니면 **설치된 비전 모델이 대신 읽어서** 설명을 전달합니다.
@@ -210,7 +212,7 @@ ollacode mcp get rea
 스킬 위치: `<프로젝트>/.ollacode/skills`, `~/.ollacode/skills`, 번들 `skills/`, 그리고
 `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` (공유 스킬은 두 글자 이상 입력하면 `/` 메뉴에 표시).
 
-## 🐴 Ponytail 모드
+## Ponytail 모드
 
 `/ponytail` (토글) · `/ponytail lite|full|ultra|off` · `/ponytail default full` (기본값 저장).
 켜져 있으면 하단 상태줄에 `🐴 full` 이 표시됩니다.
@@ -282,7 +284,7 @@ node --test test/duo-local.test.js test/tool-rounds.test.js
 
 세션 파일에는 대화 및 모델이 호출한 도구의 원문과 요약을 함께 보관합니다. `/resume`은 저장된 요약을 재사용하며, `/status`에서 현재 입력 크기 추정치를 볼 수 있습니다. 특정 주제에 초점을 맞추려면 `/compact [초점]`을 사용하세요.
 
-## ⚡ 저사양 PC에서 빠르게
+## 저사양 PC 설정
 
 CPU만 있는 PC에서는 **프롬프트(시스템 프롬프트 + 도구 설명) 처리**가 가장 큰 병목입니다.
 ollacode는 이를 줄이기 위해 다음을 자동으로 합니다.

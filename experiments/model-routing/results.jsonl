@@ -1,0 +1,48 @@
+{"id": 0, "arm": "G", "status": "pass", "answer": "return x[-1]", "tokens": 7, "input": 51, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 23328.0}
+{"id": 1, "arm": "G", "status": "pass", "answer": "return (x + 9) // 10", "tokens": 13, "input": 62, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 7562.0}
+{"id": 2, "arm": "G", "status": "pass", "answer": "return len(set(x))", "tokens": 9, "input": 51, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5969.0}
+{"id": 3, "arm": "G", "status": "pass", "answer": "return x[::-1]", "tokens": 7, "input": 52, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 4734.0}
+{"id": 4, "arm": "G", "status": "pass", "answer": "return x[:3]", "tokens": 7, "input": 55, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 4953.0}
+{"id": 5, "arm": "G", "status": "unscored", "answer": "return x % 2 != 0", "tokens": 10, "input": 53, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 4453.0}
+{"id": 6, "arm": "G", "status": "fail", "answer": "x.lstrip()", "tokens": 7, "input": 54, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 3782.0}
+{"id": 7, "arm": "G", "status": "unscored", "answer": "return x.split(\".\")[1] if x.count(\".\") > 0 else \"\"", "tokens": 20, "input": 59, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 6437.0}
+{"id": 8, "arm": "G", "status": "fail", "answer": "return min(100,x)", "tokens": 11, "input": 63, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5109.0}
+{"id": 9, "arm": "G", "status": "unscored", "answer": "```python\nsum(x for x in x if x > 0)\n```", "tokens": 19, "input": 52, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 6140.0}
+{"id": 10, "arm": "G", "status": "pass", "answer": "return sorted(x, reverse=True)", "tokens": 11, "input": 53, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 4594.0}
+{"id": 11, "arm": "G", "status": "pass", "answer": "return x == x[::-1]", "tokens": 9, "input": 55, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 4406.0}
+{"id": 0, "arm": "L", "status": "pass", "answer": "x[-1]", "tokens": 5, "input": 48, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 64719.0}
+{"id": 1, "arm": "L", "status": "unscored", "answer": "x//10 + (x%10 > 0)", "tokens": 13, "input": 58, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 8968.0}
+{"id": 2, "arm": "L", "status": "pass", "answer": "len(set(x))", "tokens": 5, "input": 47, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 4687.0}
+{"id": 3, "arm": "L", "status": "pass", "answer": "x[::-1]", "tokens": 5, "input": 49, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5203.0}
+{"id": 4, "arm": "L", "status": "pass", "answer": "x[:3]", "tokens": 5, "input": 52, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5516.0}
+{"id": 5, "arm": "L", "status": "pass", "answer": "x%2==0", "tokens": 6, "input": 51, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5766.0}
+{"id": 6, "arm": "L", "status": "unscored", "answer": "x.rstrip()", "tokens": 4, "input": 50, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5141.0}
+{"id": 7, "arm": "L", "status": "pass", "answer": "x.split(\".\")[-1]", "tokens": 7, "input": 55, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6719.0}
+{"id": 8, "arm": "L", "status": "unscored", "answer": "max(0, x)", "tokens": 7, "input": 55, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6422.0}
+{"id": 9, "arm": "L", "status": "pass", "answer": "sum(i for i in x if i > 0)", "tokens": 13, "input": 48, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6437.0}
+{"id": 10, "arm": "L", "status": "pass", "answer": "sorted(x, reverse=True)", "tokens": 7, "input": 49, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 4390.0}
+{"id": 11, "arm": "L", "status": "pass", "answer": "x == x[::-1]", "tokens": 7, "input": 52, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 4703.0}
+{"id": 0, "arm": "GL", "status": "pass", "answer": "return x[-1]", "tokens": 6, "input": 65, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5484.0}
+{"id": 1, "arm": "GL", "status": "pass", "answer": "return (x + 9) // 10", "tokens": 11, "input": 81, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 7547.0}
+{"id": 2, "arm": "GL", "status": "pass", "answer": "return len(set(x))", "tokens": 6, "input": 64, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5203.0}
+{"id": 3, "arm": "GL", "status": "pass", "answer": "return x[::-1]", "tokens": 6, "input": 66, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 5453.0}
+{"id": 4, "arm": "GL", "status": "pass", "answer": "return x[:3]", "tokens": 6, "input": 69, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6422.0}
+{"id": 5, "arm": "GL", "status": "pass", "answer": "return x % 2 == 0", "tokens": 9, "input": 72, "model": "llama3.1:8b", "retry": 0, "queue_ms": 47.0, "ms": 6735.0}
+{"id": 6, "arm": "GL", "status": "pass", "answer": "x.strip()", "tokens": 4, "input": 66, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 4766.0}
+{"id": 7, "arm": "GL", "status": "pass", "answer": "return x.split(\".\")[-1]", "tokens": 8, "input": 83, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6312.0}
+{"id": 8, "arm": "GL", "status": "unscored", "answer": "return min(x, 100)", "tokens": 8, "input": 73, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 4734.0}
+{"id": 9, "arm": "GL", "status": "unscored", "answer": "```python\nreturn sum(x for x in x if x > 0)\n```", "tokens": 18, "input": 77, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 9453.0}
+{"id": 10, "arm": "GL", "status": "pass", "answer": "return sorted(x, reverse=True)", "tokens": 8, "input": 68, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6391.0}
+{"id": 11, "arm": "GL", "status": "pass", "answer": "return x == x[::-1]", "tokens": 8, "input": 71, "model": "llama3.1:8b", "retry": 0, "queue_ms": 0.0, "ms": 6984.0}
+{"id": 0, "arm": "LG", "status": "pass", "answer": "x[-1]", "tokens": 6, "input": 68, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 8656.0}
+{"id": 1, "arm": "LG", "status": "unscored", "answer": "x//10 + (x%10 > 0)", "tokens": 16, "input": 89, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 8781.0}
+{"id": 2, "arm": "LG", "status": "pass", "answer": "len(set(x))", "tokens": 8, "input": 70, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5453.0}
+{"id": 3, "arm": "LG", "status": "pass", "answer": "x[::-1]", "tokens": 6, "input": 69, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5046.0}
+{"id": 4, "arm": "LG", "status": "pass", "answer": "x[:3]", "tokens": 6, "input": 72, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5031.0}
+{"id": 5, "arm": "LG", "status": "pass", "answer": "x%2==0", "tokens": 7, "input": 71, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5922.0}
+{"id": 6, "arm": "LG", "status": "fail", "answer": "x.lstrip()", "tokens": 7, "input": 71, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5375.0}
+{"id": 7, "arm": "LG", "status": "fail", "answer": "x.split(\".\")[1]", "tokens": 9, "input": 79, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 6188.0}
+{"id": 8, "arm": "LG", "status": "unscored", "answer": "max(0, x)", "tokens": 8, "input": 82, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 6094.0}
+{"id": 9, "arm": "LG", "status": "pass", "answer": "sum(i for i in x if i > 0)", "tokens": 15, "input": 78, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 7782.0}
+{"id": 10, "arm": "LG", "status": "pass", "answer": "sorted(x, reverse=True)", "tokens": 10, "input": 74, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5859.0}
+{"id": 11, "arm": "LG", "status": "pass", "answer": "x == x[::-1]", "tokens": 8, "input": 74, "model": "gemma3:4b", "retry": 0, "queue_ms": 0.0, "ms": 5157.0}

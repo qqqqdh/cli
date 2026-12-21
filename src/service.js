@@ -40,6 +40,10 @@ export async function service(root,input='status'){
   const dir=storage(root,'service'),stop=path.join(dir,'stop');
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
   const [action,id,...rest]=input.trim().split(/\s+/);
+  if(action==='autostart'){
+    const {startup}=await import('./autostart.js');
+    return startup(root,id);
+  }
   const pid=running(dir);
   if(action==='status')return [pid?'실행 중 '+pid:'서버 꺼짐',...tasks(root).map(t=>t.id+' · '+t.state+' · '+(t.team||'')+' '+t.goal.slice(0,80))].join('\n');
   if(action==='stop'){if(pid)fs.writeFileSync(stop,'stop');return '현재 작업 후 서버 종료';}

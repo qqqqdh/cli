@@ -40,6 +40,9 @@ export const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama ·
   실시간 대화  /live claude|codex|antigravity 요청 · /live stop
   자동 분담    /team auto 목표 · /dashboard 작업 보기
   병렬 구현    /team start 작업1 | 작업2 | 작업3 · /team show ID · /team apply ID
+  ollacode service autostart on | off | status   로그인 시 작업 서버 제어
+  ollacode isolate check.mjs    Docker로 추적 파일 사본 격리 검증
+  통합 격리    /team isolated ID 테스트파일
   ollacode service start | submit "A | B | C" | status | show ID | send ID 지시 | cancel ID | retry ID | stop
   통합 검증    /team verify ID 테스트파일 · 실패 시 최대 2회 수정
   ollacode sandbox 모델 파일 요청    지정한 파일 하나만 제한 검토

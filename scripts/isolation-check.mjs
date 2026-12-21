@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import assert from 'node:assert/strict';
+assert.equal(process.getuid(),65534);
+assert.equal(process.cwd(),'/project');
+assert.ok(fs.existsSync('/project/package.json'));
+assert.equal(fs.existsSync('/project/.git'),false);
+assert.ok(Object.values(os.networkInterfaces()).flat().every(n=>n.internal));
+assert.throws(()=>fs.writeFileSync('/project/not-permitted','denied'));
+console.log('Non-root, read-only snapshot, internal network only');

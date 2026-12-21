@@ -2,6 +2,10 @@
 import {existsSync} from 'node:fs';
 const argv=process.argv.slice(2);
 async function boot(){
+  if(argv[0]==='queue-worker'){
+    const {work}=await import('../src/queue.js');
+    return work(process.cwd(),argv[1]);
+  }
   const {update,source}=await import('../src/update.js');
   if(argv[0]==='update')return console.log(update(argv.slice(1)));
   const src=['service-worker','queue-worker'].includes(argv[0])?new URL('../src/',import.meta.url):source(argv.length===0&&process.stdin.isTTY);

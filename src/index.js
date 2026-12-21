@@ -23,6 +23,17 @@ import { cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
 import {USAGE,VERSION,installedVersion} from './help.js';
 export async function main(argv) {
   const cwd = process.cwd();
+  if(argv[0]==='service-login'){
+    const {projectKey}=await import('./trust.js');
+    if(!path.isAbsolute(argv[1])||projectKey(argv[1])!==argv[2])throw Error('시작 경로 변경 감지');
+    return println(await service(argv[1],'start'));
+  }
+  if(argv[0]==='isolate'){
+    const {isolated}=await import('./isolate.js');
+    const result=await isolated(cwd,argv[1]||'',new AbortController().signal);
+    if(!result.ok)process.exitCode=1;
+    return println((result.ok?'PASS':'FAIL')+' · '+result.log);
+  }
   if(argv[0]==='mail'){
     const {post}=await import('./mailbox.js');
     return println(post(cwd,argv[1],argv[2],argv.slice(3).join(' ')));

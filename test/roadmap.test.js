@@ -265,3 +265,24 @@ test('2.0.6 stream only answers, preserve escaped content, send deltas and reset
   await session.request([{role:'user',content:'changed'}],[],'',()=>{});
   assert.doesNotMatch(calls[2],/additionalMessages/);
 });
+test('2.0.7 docker test configuration and untracked refusal do not run host code',async()=>{
+  const {dockerArgs,isolated}=await import('../src/isolate.js');
+  const args=dockerArgs(home,'test.js','test');
+  for(const flag of ['--network=none','--cap-drop=ALL','--user=65534:65534','--read-only','--pull=never'])assert.ok(args.includes(flag));
+  const dir=fs.mkdtempSync(path.join(home,'container-'));
+  execFileSync('git',['init','-q'],{cwd:dir});
+  fs.writeFileSync(path.join(dir,'untracked.js'),'process.exit(1)');
+  await assert.rejects(isolated(dir,'untracked.js'),/Git/);
+});
+test('2.0.7 login registration roundtrip in temp only, retain modified files',async()=>{
+  const {startupEntry,startup}=await import('../src/autostart.js');
+  for(const platform of ['win32','linux','darwin']){
+    const entry=startupEntry(home,platform,home,home);
+    assert.match(entry.text,/service-login/);
+    assert.match(startup(home,'on',entry),/ON/);
+    assert.match(startup(home,'off',entry),/OFF/);
+    fs.writeFileSync(entry.file,'other');
+    assert.throws(()=>startup(home,'off',entry),/변경/);
+    assert.equal(fs.readFileSync(entry.file,'utf8'),'other');
+  }
+});

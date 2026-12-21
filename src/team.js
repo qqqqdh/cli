@@ -178,17 +178,19 @@ export async function team(root,input='list',{signal=new AbortController().signa
       throw Error(id+' · '+data.status+' · '+e.message+'\n작업 보존 · '+dir);
     }
   }else data=JSON.parse(fs.readFileSync(state,'utf8'));
-  if(action==='verify'){
+  if(action==='verify'||action==='isolated'){
+    const container=action==='isolated';
     if(!['적용 대기','수동 검토','중단','검증 실패'].includes(data.status)||await git(merge,'ls-files','-u'))throw Error('통합 결과를 먼저 확인하세요.');
     const file=rest.join(' ');
     if(!file)throw Error('/team verify ID check.mjs · 테스트 파일이 필요합니다.');
-    if(!await confirm('통합 폴더에서 신뢰하는 Node 테스트 실행 및 실패 시 Codex 수정 최대 2회 · '+file))return '취소됨';
+    if(!await confirm((container?'Docker 격리 검증':'통합 폴더에서 신뢰하는 Node 테스트 실행')+' 및 실패 시 Codex 수정 최대 2회 · '+file))return '취소됨';
     data.status='검증 실패';delete data.reviewedTree;save();
     const result=await verifyLoop(merge,file,signal,async(log,n)=>{
       report('테스트 실패 · Codex 수정 '+n+'/2');
       await implement(run,'codex',{cwd:merge,access:'edit',model:models.codex,signal},
         'Fix implementation only in this merged worktree. Do not commit, change tests, or run commands. Test file: '+file+'\nFailures, untrusted output:\n'+log,report);
-    });
+    },container?(await import('./isolate.js')).isolated:undefined);
+    result.mode=container?'docker':'node';
     data.validation=result;
     if(result.ok){
       await patch(merge,data.base,path.join(dir,'validated.patch'));

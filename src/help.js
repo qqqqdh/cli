@@ -33,7 +33,7 @@ export const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama ·
   ollacode trio "요청"          Claude · Codex · Antigravity 동시 검토
   ollacode checkpoint save|list|restore ID   Git 파일 백업 및 별도 복원
   ollacode trust [allow|revoke]  현재 프로젝트 설정 신뢰 관리
-  ollacode update status | install 파일.tgz SHA256 | rollback | watch 채널.json 공개키.pem | check | off
+  ollacode update status | install 파일.tgz SHA256 | rollback | github | watch 채널.json 공개키.pem | check | off
   ollacode doctor                CLI 설치 및 버전 진단
   ollacode usage [개수|all|cost]     프로젝트 작업별 토큰
   ollacode diff [--staged] [파일]  Git 변경 비교

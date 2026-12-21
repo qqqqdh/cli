@@ -76,8 +76,23 @@ export function update([action='status',arg,hash]=[]){
       if(createPublicKey(key).asymmetricKeyType!=='ed25519')throw Error('Ed25519 공개키 필요');
       store({...s,channel:{file:path.resolve(arg),key},checked:0});return '자동 업데이트 설정 완료';
     }
+    if(action==='github'){
+      store({...s,channel:{file:'GitHub qqqqdh/cli',github:true},checked:0});
+      return 'GitHub 정식 릴리스 채널 설정 완료 · update check로 확인하세요.';
+    }
     if(action==='off'){delete s.channel;store(s);return '자동 업데이트 꺼짐';}
     if(action==='check'&&s.channel){
+      if(s.channel.github){
+        const stage=fs.mkdtempSync(path.join(root,'fetch-'));
+        try{
+          const current=version(location(s.active));
+          const helper=fileURLToPath(new URL('./channel.js',import.meta.url));
+          const manifest=JSON.parse(execFileSync(process.execPath,[helper,current],{cwd:stage,windowsHide:true,timeout:90000,encoding:'utf8',stdio:'pipe'}));
+          if(!newer(manifest.version,current)){store({...s,checked:Date.now()});return '최신 상태';}
+          return install(s,path.join(stage,manifest.name),manifest.sha256,manifest);
+        }catch(e){store({...s,checked:Date.now()});throw e;}
+        finally{fs.rmSync(stage,{recursive:true,force:true});}
+      }
       const manifest=JSON.parse(fs.readFileSync(s.channel.file,'utf8'));
       if(!newer(manifest.version,version(location(s.active)))){store({...s,checked:Date.now()});return '최신 상태';}
       return install(s,path.join(path.dirname(s.channel.file),'ollama-agent-cli-'+manifest.version+'.tgz'),manifest.sha256,manifest);
@@ -87,7 +102,7 @@ export function update([action='status',arg,hash]=[]){
       const v=version(location(s.previous));
       store({active:s.previous,previous:s.active||null});return '복원 완료 '+v+' · 자동 업데이트 꺼짐';
     }
-    throw Error('update status | install 파일.tgz SHA256 | rollback | watch manifest.json 공개키.pem | check | off');
+    throw Error('update status | install 파일.tgz SHA256 | rollback | github | watch manifest.json 공개키.pem | check | off');
   }finally{fs.rmSync(lock,{force:true});}
 }
 export function source(auto){

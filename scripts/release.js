@@ -22,6 +22,9 @@ try{
   assert.equal(run('--version'),pkg.version);
   assert.match(run('--help'),/team start/);
   assert.match(run('update','status'),/자동 업데이트/);
+  assert.match(run('update','github'),/GitHub/);
+  assert.match(run('update','off'),/꺼짐/);
+  assert.equal(JSON.parse(run('project-check')).truncated,false);
   assert.match(run('collab'),/duo-mcp/);
   assert.match(run('queue','list'),/작업 없음/);
   assert.match(run('--help'),/sandbox/);

@@ -286,3 +286,12 @@ test('2.0.7 login registration roundtrip in temp only, retain modified files',as
     assert.equal(fs.readFileSync(entry.file,'utf8'),'other');
   }
 });
+test('2.0.8 remote update requires exact origin, stable tag and digest',async()=>{
+  const {selectRelease}=await import('../src/channel.js');
+  const name='ollama-agent-cli-2.0.8.tgz';
+  const asset={name,browser_download_url:'https://github.com/qqqqdh/cli/releases/download/v2.0.8/'+name,size:250,digest:'sha256:'+'f'.repeat(64)};
+  const data={assets:[asset],tag_name:'v2.0.8'};
+  assert.equal(selectRelease(data).version,'2.0.8');
+  for(const overrides of [{draft:true},{prerelease:true},{tag_name:'v2.0.8-rc'},{assets:[{...asset,digest:'invalid'}]},{assets:[{...asset,browser_download_url:'https://example.com/other'}]}])
+    assert.throws(()=>selectRelease({...data,...overrides}));
+});

@@ -27,7 +27,7 @@
 Git과 Node.js 22.19.0 이상을 준비한 뒤 다음 명령을 실행하세요.
 
 ```powershell
-git clone https://github.com/qqqqdh/cli.git
+git clone --branch v2.0.8 https://github.com/qqqqdh/cli.git
 cd cli
 npm ci
 npm link
@@ -46,7 +46,16 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 | 이미지와 함께 질문 | `ollacode -i error.png "이 오류를 설명해줘"` |
 | 응답 한 번 받고 종료 | `ollacode -p "이 프로젝트를 설명해줘"` |
 
-로컬 버전은 `2.0.3`입니다. `ollacode doctor`로 CLI별 설치 상태를 확인할 수 있습니다. 인증과 사용 한도는 조회하지 않습니다.
+현재 버전은 `2.0.8`입니다. `ollacode doctor`로 CLI별 설치 상태를 확인할 수 있습니다. 인증과 사용 한도는 조회하지 않습니다.
+
+### 2.0.4–2.0.8 변경 사항
+
+- `ollacode project-check`는 파일 인덱스 개수와 소요 시간, 탐색 제한을 보여줍니다. 최대 15만 항목, 깊이 48까지 확인합니다. 숨김 경로와 의존성 디렉터리는 기본적으로 제외합니다.
+- `ollacode mail 팀ID all 메시지`는 실행 중인 워커의 로컬 우편함에 메시지를 보냅니다. all 대신 claude, codex 또는 antigravity를 지정할 수 있습니다. 워커는 400ms마다 확인되는 발신 파일을 사용합니다. 수신 모델이 다음에 우편함을 읽어야 반영됩니다. 메시지는 패치에서 제외됩니다.
+- 일반 대화형 편집에서 외부 CLI 세션을 재사용하고 답변을 스트리밍합니다. 도구 호출은 전체 응답을 받은 뒤 기존 권한 검사를 거칩니다. `--one-shot`으로 요청별 실행을 선택합니다. 파이프와 `-p`는 기존 단발 실행 경로를 유지합니다.
+- Docker의 Linux 컨테이너를 사용하는 경우 `docker pull node:24-bookworm-slim`으로 이미지를 준비하세요. Git 루트에서 `ollacode isolate check.mjs` 또는 `/team isolated 팀ID check.mjs`를 사용합니다. Git에 추가한 파일의 현재 내용을 읽기 전용으로 복사합니다. 숨김 경로·일부 키 파일·node_modules는 제외합니다. 컨테이너는 일반 사용자로 실행하며 네트워크를 끄고 자원을 제한합니다. 외부 AI 프로세스 자체는 호스트에서 동작합니다. Docker가 없으면 격리 검증은 중단됩니다.
+- `ollacode service autostart on`은 현재 폴더의 작업 서버를 사용자 로그인 시 시작하도록 등록합니다. `status`로 등록 위치를 확인하고 `off`로 제거합니다. Windows 시작 폴더, macOS LaunchAgents, Linux 기본 XDG 데스크톱 환경을 지원합니다. 로그인하면 대기 중인 외부 AI 작업이 실행되어 사용량이 발생할 수 있습니다. 기본은 꺼짐입니다. 중단된 편집은 사용자 확인 후 재시도하세요.
+- [GitHub Releases](https://github.com/qqqqdh/cli/releases)에서 배포 파일과 해시를 확인하세요. `ollacode update github`는 qqqqdh/cli 정식 릴리스 채널에 등록하며, `ollacode update check`로 즉시 확인합니다. 인수 없는 대화형 시작 시 하루 한 번 확인합니다. GitHub API의 SHA-256과 크기가 일치하는 자산만 설치합니다. GitHub 계정과 HTTPS를 신뢰하는 방식입니다. Ed25519 서명이 필요하면 별도 로컬 채널을 선택하세요. 자동 확인은 `ollacode update off`로 해제합니다.
 
 ### 2.0.1–2.0.3 변경 사항
 
@@ -60,7 +69,7 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 
 `ollacode update install 경로.tgz SHA256`은 신뢰하는 출처에서 따로 확인한 해시를 사용합니다. npm 의존성 설치가 필요합니다. 설치 스크립트를 끄고 새 사용자 폴더에 설치해 버전과 협업 명령을 확인한 후 전환합니다. `ollacode update status`로 확인하고 `ollacode update rollback`으로 직전 설치본으로 돌아갑니다. 롤백 시 자동 업데이트는 꺼집니다.
 
-자동 업데이트는 기본적으로 꺼져 있습니다. `ollacode update watch 채널.json 공개키.pem`으로 신뢰하는 로컬 배포 폴더와 Ed25519 공개키를 등록하세요. 채널 JSON은 version, sha256, signature 필드를 사용합니다. signature는 같은 디렉터리의 ollama-agent-cli-VERSION.tgz 원본 바이트를 Ed25519로 서명한 Base64 문자열입니다. `ollacode update check` 또는 인수 없는 대화형 시작 시 하루 한 번 더 높은 버전을 확인합니다. `ollacode update off`로 해제합니다. 공개 원격 채널은 포함하지 않습니다.
+자동 업데이트는 기본적으로 꺼져 있습니다. `ollacode update watch 채널.json 공개키.pem`으로 신뢰하는 로컬 배포 폴더와 Ed25519 공개키를 등록하세요. 채널 JSON은 version, sha256, signature 필드를 사용합니다. signature는 같은 디렉터리의 ollama-agent-cli-VERSION.tgz 원본 바이트를 Ed25519로 서명한 Base64 문자열입니다. `ollacode update check` 또는 인수 없는 대화형 시작 시 하루 한 번 더 높은 버전을 확인합니다. `ollacode update off`로 해제합니다. GitHub 채널과 로컬 채널 중 하나만 활성화됩니다.
 
 ### 2.0 빠른 시작
 
@@ -114,7 +123,7 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 
 ### 배포 검증
 
-Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist 아래에 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 `npm install -g ./ollama-agent-cli-2.0.3.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 v 태그에서만 릴리스 초안을 만듭니다.
+Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist 아래에 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 `npm install -g ./ollama-agent-cli-2.0.8.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.8 태그는 검증 성공 후 정식 릴리스를 만듭니다.
 
 ### 터미널 작업 흐름
 

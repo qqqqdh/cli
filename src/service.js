@@ -7,6 +7,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {stripVTControlCharacters as clean} from 'node:util';
 import {storage} from './trust.js';
 import {track} from './usage.js';
+import {post} from './mailbox.js';
 import {team} from './team.js';
 import {mask} from './guard.js';
 
@@ -63,6 +64,9 @@ export async function service(root,input='status'){
   if(action==='cancel'){fs.writeFileSync(file+'.cancel','cancel');return '취소 요청';}
   if(action==='send'&&rest.length&&['대기','진행'].includes(task.state)){
     fs.appendFileSync(file+'.messages',mask(rest.join(' ')).slice(0,1500)+'\n',{mode:0o600});
+    if(task.team){
+      try{return post(root,task.team,'all',rest.join(' '));}catch{/* review may have started */}
+    }
     return '다음 모델 호출에서 전달';
   }
   if(action==='retry'&&(['실패','취소'].includes(task.state)||(!pid&&task.state==='진행')))

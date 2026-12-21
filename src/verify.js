@@ -8,6 +8,8 @@ const exec=promisify(execFile);
 export async function checkFile(cwd,file,signal){
   restrictTool(cwd,'read_file',{path:file});
   if(!/\.([cm]?js)$/.test(file)||!fs.statSync(path.resolve(cwd,file)).isFile())throw Error('검증할 JS 파일 경로를 입력하세요.');
+  file=fs.realpathSync(path.resolve(cwd,file));
+  cwd=fs.realpathSync(cwd);
   const env={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot};
   try{
     const {stdout}=await exec(process.execPath,['--permission','--allow-fs-read='+cwd,'--',path.resolve(cwd,file)],

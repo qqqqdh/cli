@@ -23,6 +23,10 @@ import { cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
 import {USAGE,VERSION,installedVersion} from './help.js';
 export async function main(argv) {
   const cwd = process.cwd();
+  if(argv[0]==='mail'){
+    const {post}=await import('./mailbox.js');
+    return println(post(cwd,argv[1],argv[2],argv.slice(3).join(' ')));
+  }
   if(argv[0]==='project-check'){
     const {inspectProject}=await import('./scale.js');
     const result=inspectProject(cwd);

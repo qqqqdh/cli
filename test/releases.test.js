@@ -6,7 +6,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 const home=fs.mkdtempSync(path.join(os.tmpdir(),'olla-release-'));
 process.env.HOME=process.env.USERPROFILE=home;
-test.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+process.once('exit',()=>fs.rmSync(home,{recursive:true,force:true}));
 const a=path.join(home,'한 글'), b=path.join(home,'other');
 for(const cwd of [a,b])fs.mkdirSync(cwd);
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',windowsHide:true}).trim();

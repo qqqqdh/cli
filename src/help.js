@@ -50,6 +50,7 @@ export const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama ·
   ollacode -c                   마지막 대화 이어하기
   ollacode --resume             이어할 대화 선택
   ollacode mcp [하위명령]       MCP 서버 관리 (ollacode mcp help)
+  ollacode mail 팀ID 모델|all 메시지   실행 중인 작업자의 우편함에 전달
   ollacode project-check         파일 인덱스 규모·소요 시간·누락 점검
   ollacode collab               협업 방식 비교
   ollacode duo-mcp [--root 폴더]  Duo 협업 MCP 서버 (stdio)

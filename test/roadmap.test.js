@@ -231,3 +231,20 @@ test('2.0.4 nested projects are indexed and truncation is visible',async()=>{
   const idx=new FileIndex(root,5);
   assert.equal(idx.list().length,5);assert.equal(idx.truncated,true);
 });
+test('2.0.5 team mailbox delivers during work and deduplicates',async()=>{
+  const {mailbox,post}=await import('../src/mailbox.js');
+  const {storage}=await import('../src/trust.js');
+  const id='abababab-123',dir=path.join(storage(home,'teams'),id);
+  for(const p of ['claude','codex','antigravity'])fs.mkdirSync(path.join(dir,p),{recursive:true});
+  fs.writeFileSync(path.join(dir,'state.json'),JSON.stringify({status:'작업 중'}));
+  const room=mailbox(dir,id,()=>{});
+  try{
+    fs.writeFileSync(path.join(dir,'claude',room.prefix+'.outbox'),'@codex API v2\n');
+    post(home,id,'all','공통 알림');
+    room.sync();room.sync();
+    assert.equal(room.history.length,2);
+    assert.match(fs.readFileSync(path.join(dir,'codex',room.prefix+'.inbox'),'utf8'),/API v2/);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir,'antigravity',room.prefix+'.inbox'),'utf8'),/API v2/);
+    assert.throws(()=>post(home,id,'../','x'));
+  }finally{room.close();}
+});

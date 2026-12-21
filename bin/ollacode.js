@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import {existsSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 const argv=process.argv.slice(2);
 async function boot(){
+  if(argv.length===1&&['-h','--help'].includes(argv[0])&&!existsSync(path.join(os.homedir(),'.ollacode','updates','state.json'))){
+    const {USAGE}=await import('../src/help.js');
+    return console.log(USAGE);
+  }
   if(argv[0]==='queue-worker'){
     const {work}=await import('../src/queue.js');
     return work(process.cwd(),argv[1]);

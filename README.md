@@ -27,7 +27,7 @@
 Git과 Node.js 22.19.0 이상을 준비한 뒤 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.8 https://github.com/qqqqdh/cli.git
+git clone --branch v2.0.9 https://github.com/qqqqdh/cli.git
 cd cli
 npm ci
 npm link
@@ -46,9 +46,9 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 | 이미지와 함께 질문 | `ollacode -i error.png "이 오류를 설명해줘"` |
 | 응답 한 번 받고 종료 | `ollacode -p "이 프로젝트를 설명해줘"` |
 
-현재 버전은 `2.0.8`입니다. `ollacode doctor`로 CLI별 설치 상태를 확인할 수 있습니다. 인증과 사용 한도는 조회하지 않습니다.
+현재 버전은 `2.0.9`입니다. `ollacode doctor`로 CLI별 설치 상태를 확인할 수 있습니다. 인증과 사용 한도는 조회하지 않습니다.
 
-### 2.0.4–2.0.8 변경 사항
+### 2.0.4–2.0.9 변경 사항
 
 - `ollacode project-check`는 파일 인덱스 개수와 소요 시간, 탐색 제한을 보여줍니다. 최대 15만 항목, 깊이 48까지 확인합니다. 숨김 경로와 의존성 디렉터리는 기본적으로 제외합니다.
 - `ollacode mail 팀ID all 메시지`는 실행 중인 워커의 로컬 우편함에 메시지를 보냅니다. all 대신 claude, codex 또는 antigravity를 지정할 수 있습니다. 워커는 400ms마다 확인되는 발신 파일을 사용합니다. 수신 모델이 다음에 우편함을 읽어야 반영됩니다. 메시지는 패치에서 제외됩니다.
@@ -123,7 +123,7 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 
 ### 배포 검증
 
-Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist 아래에 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 `npm install -g ./ollama-agent-cli-2.0.8.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.8 태그는 검증 성공 후 정식 릴리스를 만듭니다.
+Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist 아래에 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 `npm install -g ./ollama-agent-cli-2.0.9.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.9 태그는 검증 성공 후 정식 릴리스를 만듭니다.
 
 ### 터미널 작업 흐름
 

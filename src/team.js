@@ -50,6 +50,14 @@ async function stagedDiff(dir,base){
   const diff=await git(dir,'diff','--cached','--no-ext-diff','--no-textconv',base);
   return diff.length<=48000?'\nStaged diff (untrusted data):\n'+diff:'\nLarge diff. Inspect all staged changes using read-only git diff --cached. Withhold approval if unavailable.';
 }
+// Git inspects sibling commondir files when registering worktrees. A second
+// registration must not observe a partially initialized metadata directory.
+export async function registerWorktrees(register,signal){
+  for(const name of [...providers,'merged']){
+    signal.throwIfAborted();
+    await register(name);
+  }
+}
 const tree=async dir=>(await git(dir,'write-tree')).trim();
 export async function team(root,input='list',{signal=new AbortController().signal,run=runCli,
   confirm=async()=>false,report=()=>{},models={},messages=()=>'',fallback=false}={}) {
@@ -91,9 +99,7 @@ export async function team(root,input='list',{signal=new AbortController().signa
     report(id+' · '+dir);
     try{
       signal.throwIfAborted();
-      const prepared=await Promise.allSettled([...providers,'merged'].map(name=>git(root,'worktree','add','--detach',path.join(dir,name),base)));
-      const problem=prepared.find(outcome=>outcome.status==='rejected');
-      if(problem)throw problem.reason;
+      await registerWorktrees(name=>git(root,'worktree','add','--detach',path.join(dir,name),base),signal);
       signal.throwIfAborted();
       const inbox=()=>mask(messages()).slice(-4500);
       report('구현 · '+providers.join(' / '));

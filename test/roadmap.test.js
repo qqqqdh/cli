@@ -295,3 +295,16 @@ test('2.0.8 remote update requires exact origin, stable tag and digest',async()=
   for(const overrides of [{draft:true},{prerelease:true},{tag_name:'v2.0.8-rc'},{assets:[{...asset,digest:'invalid'}]},{assets:[{...asset,browser_download_url:'https://example.com/other'}]}])
     assert.throws(()=>selectRelease({...data,...overrides}));
 });
+test('2.0.9 Git registration completes one metadata directory at a time',async()=>{
+  const {registerWorktrees}=await import('../src/team.js');
+  let busy=false; const done=[];
+  await registerWorktrees(async name=>{
+    assert.equal(busy,false);busy=true;
+    await new Promise(resolve=>setImmediate(resolve));done.push(name);busy=false;
+  },new AbortController().signal);
+  assert.deepEqual(done,['claude','codex','antigravity','merged']);
+  const ac=new AbortController();
+  let count=0;
+  await assert.rejects(registerWorktrees(async()=>{count++;ac.abort()},ac.signal),{name:'AbortError'});
+  assert.equal(count,1);
+});

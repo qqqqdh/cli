@@ -1,6 +1,6 @@
 {
   "name": "ollama-agent-cli",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "Ollama-powered agent CLI with MCP (REA) support",
   "scripts": {
     "start": "node bin/ollacode.js",

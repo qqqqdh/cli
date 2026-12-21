@@ -1,67 +1,62 @@
+import {service,serve} from './service.js';
+import {sandbox} from './sandbox.js';
+import {queue,work} from './queue.js';
+import {collaboration} from './collaboration.js';
+import { checkpoint } from './checkpoints.js';
+import { trust, trusted } from './trust.js';
+import { welcome, workspace, doctor, messageFor } from './terminal.js';
+import { track, usage, budget } from './usage.js';
+import { gitDiff, trio } from './workflow.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { McpManager } from './mcp.js';
-import { Agent, PONYTAIL_LEVELS } from './agent.js';
+import { Agent } from './agent.js';
 import { SkillRegistry } from './skills.js';
 import { startRepl } from './repl.js';
 import { runMcpCommand, MCP_HELP } from './mcpCommands.js';
 import { findVisionModel } from './images.js';
 import { checkProvider } from './providers.js';
-import { bold, box, cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
+import { cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
 
-const packageRoot = fileURLToPath(new URL('../', import.meta.url));
-const { version: VERSION, gitHead } = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
-
-function installedVersion() {
-  const gitDir = path.join(packageRoot, '.git');
-  let commit = gitHead?.slice(0, 7);
-  if (fs.existsSync(gitDir)) {
-    const git = spawnSync('git', ['--git-dir', gitDir, 'rev-parse', '--short=7', 'HEAD'], {
-      cwd: packageRoot, encoding: 'utf8', windowsHide: true, timeout: 1500,
-    });
-    if (git.status === 0) commit = git.stdout.trim();
-  }
-  return /^[\da-f]{7,64}$/i.test(commit ?? '') ? `${VERSION} (${commit})` : VERSION;
-}
-
-const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama · Codex · Claude · Antigravity)
-
-사용법:
-  ollacode                      대화형 모드
-  ollacode "질문"               첫 메시지와 함께 대화형 모드 시작
-  ollacode -p "질문"            한 번 실행하고 종료 (파이프 입력도 가능)
-  ollacode -c                   마지막 대화 이어하기
-  ollacode --resume             이어할 대화 선택
-  ollacode mcp [하위명령]       MCP 서버 관리 (ollacode mcp help)
-  ollacode duo-mcp [--root 폴더]  Duo 협업 MCP 서버 (stdio)
-  ollacode skills [검색어]      스킬 목록
-
-옵션:
-      --provider <이름>         ollama (기본), codex, claude, antigravity
-  -m, --model <이름>            선택한 provider의 모델
-  -p, --print <프롬프트>        비대화형 실행
-  -i, --image <경로>            이미지 첨부 (여러 번 사용 가능)
-  -f, --fast                    빠른 모드 (저사양 PC용)
-      --ponytail <레벨>         Ponytail 모드 (${PONYTAIL_LEVELS.join('|')})
-      --yolo                    모든 도구를 확인 없이 실행
-      --no-mcp                  MCP 서버 연결 안 함
-      --max-turns <횟수>        요청당 모델 응답 라운드 한도 (기본 30)
-      --ctx <토큰>              컨텍스트 길이 (num_ctx)
-  -v, --version                 버전
-  -h, --help                    도움말`;
-
+import {USAGE,VERSION,installedVersion} from './help.js';
 export async function main(argv) {
   const cwd = process.cwd();
+  if(argv[0]==='project-check'){
+    const {inspectProject}=await import('./scale.js');
+    const result=inspectProject(cwd);
+    if(result.truncated)process.exitCode=2;
+    return println(JSON.stringify(result));
+  }
+  if (argv[0]==='collab') return println(collaboration);
   if (argv[0] === 'duo-mcp') {
     const { values } = parseArgs({ args: argv.slice(1), options: { root: { type: 'string' } } });
     const { serveDuo } = await import('./duo.js');
     return serveDuo(values.root ?? cwd);
   }
+  if (argv.length===1 && argv[0]==='doctor') return println(await doctor(cwd));
+  if (argv[0] === 'checkpoint') return println(checkpoint(cwd,argv.slice(1).join(' ')||'list'));
+  if (argv[0] === 'trust') return println(trust(cwd,argv[1]));
+  if (argv[0] === 'usage') return println(usage(cwd, argv[1]));
+  if (argv[0] === 'diff') return println(await gitDiff(cwd, argv.slice(1).join(' ')));
+  if(argv.length===1 && ['--version','-v'].includes(argv[0])) return println(installedVersion());
+  if(argv.length===1 && ['--help','-h'].includes(argv[0])) return println(USAGE);
   const config = loadConfig(cwd);
+  budget(config.taskTokenBudget??0);
+  if(argv[0]==='sandbox')return println(await track(cwd,'sandbox',()=>sandbox(cwd,argv.slice(1))));
+  if(argv[0]==='service-worker')return serve(cwd,config.providerModels);
+  if(argv[0]==='service')return println(await service(cwd,argv.slice(1).join(' ')||'status'));
+  if(argv[0]==='queue-worker')return work(cwd,argv[1]);
+  if(argv[0]==='queue')return println(await queue(cwd,argv.slice(1).join(' ')||'list',{models:config.providerModels}));
+  if (argv[0] === 'trio') {
+    const ac = new AbortController();
+    const cancel = () => ac.abort();
+    process.once('SIGINT', cancel);
+    try { await track(cwd, 'trio plan', () => trio(cwd, argv.slice(1).join(' '), ac.signal, println, config.providerModels)); }
+    finally { process.off('SIGINT', cancel); }
+    return;
+  }
 
   if (argv[0] === 'mcp') {
     if (argv[1] === 'help' || argv[1] === '--help') return println(MCP_HELP);
@@ -83,11 +78,13 @@ export async function main(argv) {
       image: { type: 'string', short: 'i', multiple: true },
       continue: { type: 'boolean', short: 'c' },
       resume: { type: 'boolean', short: 'r' },
+      restricted: {type:'boolean'},
       ponytail: { type: 'string' },
       fast: { type: 'boolean', short: 'f' },
       yolo: { type: 'boolean' },
       'no-mcp': { type: 'boolean' },
       'max-turns': { type: 'string' },
+      budget: { type:'string' },
       ctx: { type: 'string' },
       version: { type: 'boolean', short: 'v' },
       help: { type: 'boolean', short: 'h' },
@@ -97,6 +94,7 @@ export async function main(argv) {
   if (values.help) return println(USAGE);
   if (values.version) return println(installedVersion());
 
+  if(values.restricted){config.restricted=true;values['no-mcp']=true;config.permissionMode='ask';}
   config.provider = checkProvider(values.provider ?? config.provider);
   config.maxTurns = Number(values['max-turns'] ?? config.maxTurns);
   if (!Number.isSafeInteger(config.maxTurns) || config.maxTurns < 1) throw new Error('maxTurns 또는 --max-turns에는 양의 정수를 입력하세요.');
@@ -104,8 +102,12 @@ export async function main(argv) {
     if (config.provider === 'ollama') config.model = values.model;
     else config.providerModels[config.provider] = values.model;
   }
-  if (values.yolo) config.permissionMode = 'auto';
-  if (values.ctx) config.numCtx = Number(values.ctx);
+  if(values.budget!==undefined) budget(values.budget);
+  if (values.yolo&&!values.restricted) config.permissionMode = 'auto';
+  if (values.ctx !== undefined) {
+    config.numCtx = Number(values.ctx);
+    if (!Number.isSafeInteger(config.numCtx) || config.numCtx < 1) throw Error('--ctx에는 양의 정수가 필요합니다.');
+  }
   if (values.ponytail) config.ponytail = values.ponytail;
   if (values.fast) config.fast = true;
   if (!['ask', 'acceptEdits', 'auto'].includes(config.permissionMode)) config.permissionMode = 'ask';
@@ -134,10 +136,10 @@ export async function main(argv) {
     const ac = new AbortController();
     process.on('SIGINT', () => ac.abort());
     try {
-      const result = await agent.run(prompt.trim(), ac.signal, { images });
+      const result = await track(cwd, 'print', () => agent.run(prompt.trim(), ac.signal, { images }));
       process.exitCode = result?.stopped ? 2 : 0;
     } catch (e) {
-      println(red(`✗ ${e.message}`));
+      console.error(messageFor(e, config.provider));
       process.exitCode = 1;
     } finally {
       await mcp.closeAll();
@@ -146,19 +148,12 @@ export async function main(argv) {
   }
 
   // ---------- interactive ----------
-  const caps = agent.capabilities ? gray(`[${agent.capabilities.join(', ')}]`) : '';
-  println(box([
-    `${bold(cyan('✻ ollacode'))} ${gray(`v${VERSION}`)}`,
-    '',
-    `${gray('모델  ')} ${agent.model} ${caps}${config.fast ? `  ${yellow('⚡ 빠른 모드')}` : ''}`,
-    ...(agent.local ? [`${gray('이미지')} ${vision ? `${vision}${vision === config.model ? '' : gray(' (자동 선택)')}` : yellow('비전 모델 없음 — ollama pull qwen2.5vl:7b')}`] : []),
-    `${gray('스킬  ')} ${skills.list({ core: true }).length}개 ${gray(`(+공유 ${skills.list({ core: false }).length}개)`)}${config.ponytail !== 'off' ? `  ${yellow(`🐴 ponytail ${config.ponytail}`)}` : ''}`,
-    `${gray('MCP   ')} ${names.length ? names.map((n) => (servers[n].essential ? `${n}*` : n)).join(', ') + gray(' (필요할 때 연결)') : gray('없음 — /mcp presets')}`,
-    `${gray('폴더  ')} ${cwd}`,
-  ], cyan));
-  if (agent.capabilities && !agent.supportsTools()) println(yellow(`  ⚠ ${config.model}은(는) 도구 호출을 지원하지 않습니다. /model 로 변경하세요.`));
-  println(gray(`  ${cyan('/')} 명령 · ${cyan('@')} 파일 · ${cyan('!')} 셸 · ${cyan('#')} 메모 · ${cyan('?')} 단축키 · ${cyan('shift+tab')} 권한 모드 · ${cyan('esc')} 중단\n`));
-
+  if (!trusted(cwd) && fs.existsSync(path.join(cwd,'.ollacode','config.json')))
+    println(yellow('프로젝트 설정 무시 중 · 파일을 검토한 후 ollacode trust allow 로 허용하세요.'));
+  println(welcome({version:VERSION, cwd, model:agent.model, git:await workspace(cwd),
+    servers:names.length, skills:skills.list().length, vision}));
+  if (agent.capabilities && !agent.supportsTools()) println(yellow('  이 모델은 도구 호출을 지원하지 않습니다. /model 로 변경하세요.'));
+  println();
   await startRepl({
     agent, mcp, skills, config, cwd,
     resume: values.continue ? 'last' : values.resume ? 'pick' : null,

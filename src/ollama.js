@@ -1,3 +1,4 @@
+import { meter,reserve } from './usage.js';
 // Minimal Ollama /api/chat client with streaming + tool calling.
 import { fetch as undiciFetch, Agent as UndiciAgent } from 'undici';
 
@@ -20,6 +21,7 @@ export async function* chatStream({ host, model, messages, tools, options, think
   if (think !== undefined) body.think = think;
   if (keepAlive) body.keep_alive = keepAlive;
 
+  const release=reserve(JSON.stringify(body));
   let res;
   try {
     res = await ollamaFetch(`${host}/api/chat`, {
@@ -50,6 +52,7 @@ export async function* chatStream({ host, model, messages, tools, options, think
       if (!line) continue;
       const json = JSON.parse(line);
       if (json.error) throw new OllamaError(`Ollama: ${json.error}`, 500, json.error);
+      if (json.done) meter('ollama', model, json,release);
       yield json;
     }
   }

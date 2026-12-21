@@ -46,21 +46,85 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 | 이미지와 함께 질문 | `ollacode -i error.png "이 오류를 설명해줘"` |
 | 응답 한 번 받고 종료 | `ollacode -p "이 프로젝트를 설명해줘"` |
 
-### 기존 설치 업데이트
+로컬 버전은 `2.0.3`입니다. `ollacode doctor`로 CLI별 설치 상태를 확인할 수 있습니다. 인증과 사용 한도는 조회하지 않습니다.
 
-현재 `main`에서는 Duo에 Ollama 모델 두 개를 지정하거나 로컬 모델과 외부 CLI를 함께 쓸 수 있습니다. 한 요청에 사용할 모델 응답 횟수는 `--max-turns`로 조절합니다. 기본값은 30회입니다.
+### 2.0.1–2.0.3 변경 사항
 
-위 방법으로 설치했다면 `main` 브랜치를 체크아웃한 `cli` 폴더에서 실행하세요.
+- `/live claude 요청`, `/live codex 요청`, `/live antigravity 요청`은 같은 제공자와 모델의 다음 질문에 기존 프로세스를 재사용합니다. 별도의 대화 전용 세션으로 기존 대화와 파일은 전달하지 않습니다. 모델 변경, 취소, 오류, 종료 또는 `/live stop`으로 연결이 종료됩니다. 일반 편집과 팀 작업은 기존 승인 및 도구 경로를 사용합니다.
+- `ollacode --restricted`는 기본 대화 에이전트에 프로젝트 내부 파일 도구만 허용합니다. 에이전트의 셸, MCP, 검색을 차단합니다. 사용자가 직접 시작한 명령, 첨부, 벤더 CLI 및 팀 작업에는 적용되지 않습니다. OS 수준 격리는 별도로 구성하세요.
+- `/team auto 목표`는 선행 작업자의 보고서와 패치 앞 16,000자를 후속 작업자에게 보냅니다. 작업자 보고서의 @모델 질문은 통합 전에 역할별 최대 1회 교차 검토로 전달됩니다. 큰 패치는 생략될 수 있습니다. 기밀 자료가 있는 폴더에서는 사용하지 마세요.
+- `/team verify ID check.mjs`는 통합 폴더의 신뢰하는 JS 검증 파일을 Node 권한 제한으로 실행합니다. 종료 코드 1이면 실패 로그를 Codex에 전달해 최대 두 번 수정을 시도하고 재검사합니다. 네트워크 격리는 보장하지 않습니다. 테스트를 직접 확인한 뒤 허용하세요. 통과하면 통합 리뷰를 다시 요청하며 `/team apply ID` 승인이 필요합니다.
+- `ollacode service start`로 프로젝트별 로컬 작업 서버를 시작한 뒤 `ollacode service submit "작업A | 작업B | 작업C"`로 병렬 구현을 맡깁니다. 제출은 세 외부 CLI의 명령과 파일 편집 및 실패 시 다른 모델로 한 번 재시도하는 데 동의하는 동작입니다. 자동 적용은 하지 않습니다. `service status`로 작업 ID와 팀 ID를 구분합니다. `service show 작업ID`, `service send 작업ID 지시`, `service cancel 작업ID`, `service retry 작업ID`, `service stop`을 지원합니다. 지시는 다음 모델 호출에 반영됩니다. 중단 작업의 retry는 새 작업을 만들고 기존 폴더를 보존합니다. 30분 유휴 시 종료하며 재부팅 후 다시 시작하면 대기 작업을 처리합니다. 명령과 결과는 사용자 디렉터리에 평문으로 남습니다.
 
-```powershell
-git pull --ff-only
-npm ci
-npm link
-ollacode --version
-ollacode --help
+### 업데이트와 복원
+
+`ollacode update install 경로.tgz SHA256`은 신뢰하는 출처에서 따로 확인한 해시를 사용합니다. npm 의존성 설치가 필요합니다. 설치 스크립트를 끄고 새 사용자 폴더에 설치해 버전과 협업 명령을 확인한 후 전환합니다. `ollacode update status`로 확인하고 `ollacode update rollback`으로 직전 설치본으로 돌아갑니다. 롤백 시 자동 업데이트는 꺼집니다.
+
+자동 업데이트는 기본적으로 꺼져 있습니다. `ollacode update watch 채널.json 공개키.pem`으로 신뢰하는 로컬 배포 폴더와 Ed25519 공개키를 등록하세요. 채널 JSON은 version, sha256, signature 필드를 사용합니다. signature는 같은 디렉터리의 ollama-agent-cli-VERSION.tgz 원본 바이트를 Ed25519로 서명한 Base64 문자열입니다. `ollacode update check` 또는 인수 없는 대화형 시작 시 하루 한 번 더 높은 버전을 확인합니다. `ollacode update off`로 해제합니다. 공개 원격 채널은 포함하지 않습니다.
+
+### 2.0 빠른 시작
+
+`ollacode collab` 또는 `/collab`으로 협업 방식을 비교합니다. 두 모델의 순차 작업은 `/duo`와 Duo MCP가 같은 엔진을 사용합니다. `/trio`는 세 모델의 병렬 검토, `/team`은 세 작업 공간의 구현과 통합을 맡습니다.
+
+- `/team auto 목표`를 입력하면 Claude가 분담안을 제안합니다. 확인 후 독립 작업은 병렬로 실행합니다. 선행 작업이 있으면 성공한 뒤 보고서 일부만 전달합니다. 각 모델은 같은 시작 커밋을 사용하며 다른 작업자의 수정 파일은 통합 시점에 합칩니다.
+- `/dashboard`에서 세션 작업과 저장된 팀 및 큐 상태를 확인합니다. 위아래로 선택하고 PgUp과 PgDn으로 출력을 이동합니다. 편집기에서 Ctrl+F로 검색하고 F3으로 다음 결과를 찾습니다. Ctrl+G로 줄을 이동합니다.
+- `ollacode queue add "검토 요청"`으로 세 모델 검토를 독립 프로세스에서 실행합니다. 외부 서비스 사용량이 발생합니다. `ollacode queue list`, `show ID`, `cancel ID`, `resume ID`를 사용합니다. 대화형에서는 `/queue`로 시작합니다. 결과는 사용자 폴더의 .ollacode/queue 아래 평문으로 남습니다. 서비스 자동 시작은 제공하지 않습니다. 재개 시 이미 받은 응답은 재사용하며 예산은 새 실행에 다시 적용합니다.
+- `/economy on`은 이전 대화의 긴 도구 출력을 줄입니다. 원본 기록은 유지합니다. `ollacode usage cost`는 사용자 설정의 USD/100만 토큰 단가로 추정합니다. 아래 값은 예시입니다.
+
+```json
+{
+  "pricesUSD": {"codex": {"input": 1, "output": 3, "cached": 0.5}},
+  "policies": {"codex": {"shell": false, "mcp": false, "edit": false, "sandboxFiles": ["src/index.js"]}}
+}
 ```
 
-패키지 버전은 `0.4.0`으로 같아도 설치 시점에 따라 지원 기능이 다를 수 있습니다. `--version`은 커밋을 확인할 수 있으면 `0.4.0 (805fe9c)`처럼 표시합니다. `--help`에서 `--max-turns` 옵션을 확인할 수 있습니다.
+`~/.ollacode/config.json`에서 제공자별로 설정합니다. model, read, edit은 외부 CLI 호출 유형을 제어합니다. read, write, shell, mcp는 Ollacode 에이전트의 도구 호출을 제어합니다. 외부 CLI 자체 편집과 명령을 모두 막으려면 해당 CLI의 edit도 끕니다. 사용자가 직접 입력한 셸 명령에는 적용하지 않습니다.
+
+`ollacode sandbox codex src/index.js "오류 검토"`는 파일 하나를 읽고 별도 모델 작업 폴더에서 제안만 받습니다. 숨김 경로, 링크, 일부 키 파일, 바이너리, 64KiB 초과 파일은 거부합니다. sandboxFiles는 이 명령에만 적용됩니다. 외부 모델 프롬프트에서 흔한 키와 토큰 형식을 가리지만 모든 비밀을 탐지할 수 없습니다. 운영체제 격리와 벤더 자체 도구의 접근 통제를 보장하지 않습니다. 민감한 파일은 보내지 마세요.
+
+`npm run bench`는 임시 Git 저장소와 합성 대화로 측정합니다. OLLACODE_BENCH_FILES와 OLLACODE_SOAK_TURNS로 규모를 조절합니다. 실제 모델의 지연 시간과 비용은 측정하지 않습니다.
+
+
+처음 여는 폴더에서는 프로젝트 설정, 프로젝트 스킬, AGENTS.md 및 OLLACODE.md 자동 로딩을 기본으로 끕니다. 신뢰할 수 있는 파일인지 검토한 뒤 프로젝트 폴더에서 `ollacode trust allow`를 실행하고 다시 시작합니다. `ollacode trust revoke`로 철회합니다. 설정 파일 내용이 바뀌면 다시 허용해야 합니다. 스킬과 지시 문서의 수정은 신뢰 상태를 바꾸지 않습니다. 벤더 CLI의 자체 설정과 권한은 별도입니다. 도구가 읽을 수 있는 경로를 강제로 격리하지 않습니다.
+
+| 입력 | 사용법 |
+| --- | --- |
+| `/checkpoint save` | Git 루트에서 추적 파일과 무시되지 않은 미추적 파일을 사용자 폴더에 복사합니다. 민감한 파일도 포함될 수 있습니다. 심볼릭 링크와 하위 저장소가 있으면 중단합니다. |
+| `/checkpoint list` · `/checkpoint restore ID` | 복원본을 별도 폴더에 만듭니다. Git 이력, 인덱스, 무시된 파일과 실행 프로세스는 복원하지 않습니다. |
+| `/git status` · `/git log` | 현재 상태와 최근 커밋을 확인합니다. `/git stage 파일`과 `/git unstage 파일`은 파일 하나씩 확인 후 처리합니다. |
+| `/bg 요청` · `/jobs` · `/jobs 번호` · `/cancel 번호` | 현재 세션에서 세 모델에 읽기 전용 검토를 보냅니다. 종료 시 진행 중인 검토가 취소됩니다. |
+| `/auto 요청` | 설계나 긴 요청은 Claude, 테스트는 Antigravity, 구현은 Codex로 제안합니다. 현재 Ollama 모델이 준비된 경우 짧은 설명은 로컬을 제안합니다. 승인하면 기존 대화를 보내지 않고 별도 세션을 저장합니다. |
+| `/budget 50000` · `/budget off` | 작업별 예산을 바꿉니다. 시작 옵션은 `--budget 50000`, 설정은 `taskTokenBudget`입니다. 예상 입력과 여유분을 예약하고 80%에서 경고합니다. 도구 내부, 이미 보낸 요청과 서비스별 내부 토큰으로 초과될 수 있습니다. 요금 상한을 보장하지 않습니다. |
+
+### 독립 병렬 구현
+
+작업 내용이 커밋된 깨끗한 Git 루트에서 실행하세요. 미추적 파일과 변경이 남아 있으면 시작하지 않습니다.
+
+```text
+/team start README에 사용법 작성 | src/add.js에 덧셈 구현 | test/add.js에 덧셈 테스트 작성
+/team list
+/team show ID
+/team ask ID claude 두 구현에 모순이 있는지 확인해 줘
+/team apply ID
+```
+
+세 작업을 Claude, Codex, Antigravity 순서로 각각 지정합니다. 승인 후 세 CLI는 동일한 커밋에서 분기한 별도 Worktree에서 파일을 편집하고 명령을 실행할 수 있습니다. 각 작업은 실제 파일 변경이 있어야 합니다. CLI 간 전달되는 보고에 민감한 내용을 포함하지 마세요. Worktree는 파일 변경을 분리하지만 운영체제 샌드박스가 아닙니다.
+
+네 번째 merged 폴더에 순서대로 통합한 후 Codex가 검토합니다. 충돌 시 merged에서 직접 해결하고 git add 후 `/team finish ID`로 나머지 패치를 통합하세요. 수동 검토 상태에서 `/team review ID`로 다시 검토할 수 있습니다. 중단된 역할은 `/team reassign ID claude codex 추가지시`처럼 교체합니다. `/team apply ID`는 패치를 표시하고 확인 후 원래 작업 폴더에 반영합니다. 자동 커밋하지 않습니다. 원본 HEAD가 바뀌거나 변경이 남아 있으면 적용을 거부합니다. 결과와 Worktree는 ~/.ollacode/teams 아래에 남습니다. 보존할 변경을 먼저 확인한 뒤 필요 없는 작업 폴더는 Git의 worktree 관리 기능으로 정리하세요.
+
+### 배포 검증
+
+Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist 아래에 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 `npm install -g ./ollama-agent-cli-2.0.3.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 v 태그에서만 릴리스 초안을 만듭니다.
+
+### 터미널 작업 흐름
+
+1. `/plan CSV 가져오기 오류 처리 설계`로 파일을 읽고 구현 순서를 정합니다. 이 요청에서 Ollacode는 모델에 파일 조회 및 검색 도구만 제공합니다. 다음 요청은 원래 권한 모드로 돌아갑니다.
+2. 구현을 요청한 뒤 `/diff`에서 N과 P로 변경 구간을 이동합니다. `/edit`에서 Tab으로 파일 경로를 완성합니다.
+3. `/review`는 추적 파일의 작업 폴더 변경을, `/review --staged`는 스테이징한 변경을 현재 모델에 전달합니다. `/review src/app.js`로 범위를 제한할 수 있습니다. 외부 모델 사용 시 변경 내용이 해당 서비스에 전달됩니다.
+4. `/fork 다른 설계`는 현재 대화를 새 이름으로 복제합니다. 파일은 같은 폴더를 공유합니다. 실행 취소 내역과 도구별 항상 허용 설정은 복사하지 않습니다.
+5. `/retry`로 같은 세션에서 실패하거나 중단된 일반 대화, 설계, 검토를 재요청할 수 있습니다. 이전에 실행한 명령이나 편집이 남아 있을 수 있습니다. `/undo`는 마지막 내장 편집 이후 파일 내용이 달라졌다면 복원을 중단합니다.
+
+상세 오류가 필요하면 환경 변수 `OLLACODE_DEBUG=1`로 실행합니다.
 
 ## AI 선택과 Duo 협업
 
@@ -219,7 +283,7 @@ ollacode mcp get rea
 
 ## 설정
 
-`%USERPROFILE%\.ollacode\config.json` (프로젝트별: `<프로젝트>\.ollacode\config.json` 이 덮어씀)
+`%USERPROFILE%\.ollacode\config.json` (신뢰한 프로젝트의 `.ollacode/config.json`이 권한 모드를 제외한 설정을 덮어씁니다.)
 
 ```json
 {
@@ -354,3 +418,19 @@ src/skills.js       스킬 탐색/로드
 src/tools.js        내장 도구
 skills/             번들 스킬 (ponytail* 은 MIT, skills/ponytail/LICENSE)
 ```
+
+## 터미널 개발 명령
+
+프로젝트 폴더에서 `ollacode --provider codex` 등으로 시작합니다. 데스크톱 앱은 필요하지 않습니다.
+
+| 대화창 명령 | 동작 |
+| --- | --- |
+| `/trio plan 로그인 오류를 검토해 줘` | Claude가 설계, Codex가 구현, Antigravity가 검증을 동시에 검토합니다. |
+| `/trio sprint 로그인 오류를 고치고 테스트해 줘` | 세 검토가 모두 성공하면 현재 선택한 모델이 의견을 받아 기존 권한 모드로 구현합니다. |
+| `/edit src/app.js` | 터미널에서 UTF-8 파일을 열거나 만듭니다. 방향키, Home/End, PgUp/PgDn, Ctrl+Z, Ctrl+S, Esc를 지원합니다. |
+| `/diff [파일]` · `/diff --staged [파일]` | 작업 폴더와 인덱스 또는 인덱스와 HEAD를 비교합니다. 미추적 파일은 이름만 표시합니다. |
+| `/usage 20` · `/usage all` | 현재 프로젝트에서 최근 20개 또는 전체 작업의 모델별 입력·출력·캐시 토큰과 소요 시간을 봅니다. |
+
+셸에서도 `ollacode trio "요청"`, `ollacode diff`, `ollacode usage`를 실행할 수 있습니다. Trio는 세 CLI에 요청과 필요한 파일이 전달되며 각각 사용량이 발생합니다. 각 검토는 현재 요청과 프로젝트를 기준으로 합니다. 터미널 편집기는 1 MiB 이하, 줄바꿈 형식이 일정한 파일을 지원합니다. 변경을 저장하기 전에 디스크의 외부 변경을 확인합니다.
+
+사용량은 ~/.ollacode/usage 아래에 프로젝트별로 기록합니다. 프롬프트와 코드 본문은 이 기록에 저장하지 않습니다. 일반 대화, 단발 요청, 직접 실행한 Duo와 Trio, 요약에서 성공한 모델 응답을 집계합니다. 별도 MCP 프로세스의 내부 호출, 실패한 요청의 서비스 청구량은 포함하지 않습니다. 캐시 읽기 집계는 CLI별로 다르며 입력보다 크게 보고될 수 있습니다. 실제 청구량으로 해석하지 마세요.

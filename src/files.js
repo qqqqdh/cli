@@ -4,10 +4,12 @@ import path from 'node:path';
 import { isImagePath } from './images.js';
 
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__', '.next', 'target', '.cache']);
-const MAX_FILES = 8000;
+const MAX_FILES = 150000;
 
 export class FileIndex {
-  constructor(cwd) {
+  constructor(cwd,limit=MAX_FILES) {
+    this.limit=limit;
+    this.truncated=false;
     this.cwd = cwd;
     this.files = [];
     this.at = 0;
@@ -20,16 +22,19 @@ export class FileIndex {
 
   scan() {
     const out = [];
+    this.truncated=false;
     const walk = (dir, depth) => {
-      if (out.length >= MAX_FILES || depth > 8) return;
+      if (out.length >= this.limit || depth > 48) {this.truncated=true;return;}
       let entries;
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { this.truncated=true;return; }
       for (const e of entries) {
+        if(out.length>=this.limit){this.truncated=true;return;}
+        if(e.isSymbolicLink())continue;
         if (SKIP.has(e.name) || (e.name.startsWith('.') && e.name !== '.ollacode')) continue;
         const rel = path.relative(this.cwd, path.join(dir, e.name)).replaceAll('\\', '/');
         if (e.isDirectory()) { out.push(rel + '/'); walk(path.join(dir, e.name), depth + 1); }
         else out.push(rel);
-        if (out.length >= MAX_FILES) return;
+
       }
     };
     walk(this.cwd, 0);
@@ -76,7 +81,10 @@ export function* fileMentions(text, cwd) {
 export function expandMentions(text, cwd, maxChars = 20000) {
   const blocks = [];
   const images = [];
+  const seen=new Set();
   for (const { ref, file: abs } of fileMentions(text, cwd)) {
+    if(seen.has(abs)) continue;
+    seen.add(abs);
     let st;
     try { st = fs.statSync(abs); } catch { continue; }
     if (st.isDirectory()) {

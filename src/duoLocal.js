@@ -1,3 +1,4 @@
+import { meter,reserve } from './usage.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -109,11 +110,13 @@ async function localTurn({ cwd, model, prompt, access, review, role, allowedFile
 
   for (let turn = 0; turn < 8; turn++) {
     signal?.throwIfAborted();
+    const release=reserve(JSON.stringify({messages,schema}));
     const res = await ollamaFetch(config.ollamaHost + '/api/chat', { method: 'POST', signal,
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, format: schema,
         stream: false, keep_alive: config.keepAlive, options: { temperature: 0, num_ctx: config.numCtx } }) });
     if (!res.ok) throw new Error('Ollama ' + model + ' HTTP ' + res.status + ': ' + (await res.text()).slice(0, 500));
     const body = await res.json();
+    meter('ollama', model, body,release);
     if (!body.done || body.done_reason === 'length') throw new Error('Ollama의 단계 응답이 끝나지 않았습니다.');
     const raw = body.message?.content;
     const answer = JSON.parse(raw);

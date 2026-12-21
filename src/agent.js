@@ -1,3 +1,7 @@
+import {permit,restrictTool} from './guard.js';
+import {trusted} from './trust.js';
+import {compactTools,savings} from './economy.js';
+import {uniqueResults} from './routing.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +34,8 @@ const toOllamaTool = (name, description, parameters) => ({
   function: { name, description: description ?? '', parameters: parameters ?? { type: 'object', properties: {} } },
 });
 
-export const PONYTAIL_LEVELS = ['off', 'lite', 'full', 'ultra'];
+import {PONYTAIL_LEVELS} from './help.js';
+export {PONYTAIL_LEVELS};
 export const PERMISSION_MODES = ['ask', 'acceptEdits', 'auto'];
 export const USER_MEMORY = path.join(CONFIG_DIR, 'AGENTS.md');
 
@@ -152,7 +157,7 @@ export class Agent {
   sections() {
     const fast = this.fast;
     const shell = process.platform === 'win32' ? 'PowerShell' : 'bash';
-    const notes = [[USER_MEMORY, 'User memory'], ...['AGENTS.md', 'OLLACODE.md'].map((f) => [path.join(this.cwd, f), `Project instructions (${f})`])]
+    const notes = [[USER_MEMORY, 'User memory'], ...(trusted(this.cwd)?['AGENTS.md', 'OLLACODE.md']:[]).map((f) => [path.join(this.cwd, f), `Project instructions (${f})`])]
       .filter(([f]) => fs.existsSync(f))
       .map(([f, title]) => `# ${title}\n${truncate(fs.readFileSync(f, 'utf8'), fast ? 1500 : 6000)}`)
       .join('\n\n');
@@ -190,6 +195,10 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
 - Keep answers concise and use markdown. Answer in the user's language (Korean if they write Korean).
 - Never run destructive shell commands unless the user explicitly asks.`;
     }
+    if (this.planning) {
+      s.base += '\nRead-only analysis. Inspect files using only the listed read tools. Never modify files, run commands or delegate.';
+      s.mcp = s.skills = '';
+    }
     s.notes = notes;
     s.ponytail = this.ponytailRules();
     return s;
@@ -213,7 +222,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
    * Each hint is given once per conversation.
    */
   hintsFor(text) {
-    if (!this.supportsTools()) return [];
+    if (this.planning || !this.supportsTools()) return [];
     const hints = [];
     for (const s of this.skills.suggest(text)) {
       if (this.hinted.has(`skill:${s.name}`)) continue;
@@ -243,6 +252,10 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       handlers.set(t.name, { kind, tool: t });
       defs.push(toOllamaTool(t.name, fast ? (t.fastDescription ?? t.description) : t.description, fast ? slimSchema(t.parameters) : t.parameters));
     };
+    if (this.planning) {
+      for (const t of builtinTools) if (t.readOnly) add('builtin',t);
+      return { defs, handlers };
+    }
     for (const t of builtinTools) if (!fast || !t.skipInFast) add('builtin', t);
     if (this.visionAvailable && !fast) add('builtin', imageTool(this.config));
     for (const t of skillTools(this.skills)) if (!fast || t.name === 'load_skill') add('builtin', t);
@@ -373,7 +386,11 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const end = historyBoundary(this.messages, this.checkpoint, before, this.numCtx);
     if (end) await this.compact(signal, '', end);
     await this.summarizeResults(this.checkpoint?.end ?? 1, latestResultsStart, signal);
-    return contextMessages(this.messages, this.checkpoint);
+    const raw=contextMessages(this.messages,this.checkpoint);
+    const unique=uniqueResults(raw);
+    const wire=this.config.economy?compactTools(unique):unique;
+    this.lastSavings=savings(raw,wire);
+    return wire;
   }
 
   async summarizeResults(start, end, signal) {
@@ -416,7 +433,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const update = this.liveUpdates();
     if (update) this.pendingContext.unshift(update);
     this.messages.push(await this.buildUserMessage(userText, images, signal));
-    this.undoStack.push([]);
+    if (!this.planning) this.undoStack.push([]);
     const { defs, handlers } = this.snapshot.tools;
     let tools = defs;
     const discoveries = new Set();
@@ -500,7 +517,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
 
       if (!toolCalls.length) {
         this.stats.turns++;
-        if (stats?.eval_count && this.config.showStats !== false) {
+        if (stats?.eval_count && this.config.showStats !== false && !this.interactiveStats) {
           const p = this.stats.lastPrompt;
           const speed = this.local ? ` · ${this.stats.lastTps?.toFixed(1) ?? '?'} tok/s` : '';
           const duration = this.local ? ` ${p.secs.toFixed(1)}s` : '';
@@ -558,6 +575,14 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const h = handlers.get(name);
     if (!h) return { isError: true, text: `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}` };
 
+    const category=h.kind==='mcp'||name.startsWith('mcp_')?'mcp':name==='run_shell'?'shell':h.tool.edits?'write':'read';
+    try{
+      if(this.config.restricted){
+        if(h.kind==='mcp')throw Error('제한 모드에서 MCP 차단');
+        restrictTool(this.cwd,name,args);
+      }
+      permit(this.config.provider??'ollama',category);}
+    catch(e){return {isError:true,text:'ERROR: '+e.message};}
     // Decide what we're really about to run (router calls are judged by their target tool).
     let label = name, preview, readOnly, edits = false;
     if (h.kind === 'mcp') {
@@ -609,12 +634,14 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         fast: this.fast,
         beforeWrite: (p, before) => {
           if (editPlan && before !== editPlan.before) throw new Error('미리보기 이후 파일이 변경되었습니다. 다시 읽고 변경 내용을 확인하세요.');
-          this.undoStack.at(-1)?.push({ path: p, before });
         },
       };
       const output = h.kind === 'mcp'
         ? await this.mcp.call(h.server, h.tool.name, args, signal)
         : await h.tool.run(args, ctx);
+      if (editPlan && !output?.isError) this.undoStack.at(-1)?.push({
+        path: editPlan.path, before: editPlan.before, after: editPlan.after,
+      });
       const result = typeof output === 'string' ? { text: output } : output;
       spin.stop();
       if (diff) {
@@ -638,8 +665,19 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
   /** Restores the files changed during the most recent turn that changed files. */
   undo() {
     while (this.undoStack.length && !this.undoStack.at(-1).length) this.undoStack.pop();
-    const changes = this.undoStack.pop();
+    const changes = this.undoStack.at(-1);
     if (!changes) return [];
+    // Check the whole turn before reverting any file, including repeated edits.
+    const expected = new Map();
+    for (const {path: p, before, after} of changes) {
+      if (expected.has(p) && expected.get(p) !== before) throw Error('작업 중 외부 변경 감지 · ' + p);
+      expected.set(p,after);
+    }
+    for (const [p, after] of expected) {
+      if (!fs.lstatSync(p,{throwIfNoEntry:false})?.isFile() || !fs.readFileSync(p).equals(Buffer.from(after)))
+        throw Error('외부 변경 감지 · 되돌리기를 중단했습니다. /diff 로 확인하세요. ' + p);
+    }
+    this.undoStack.pop();
     const restored = [];
     for (const { path: p, before } of [...changes].reverse()) {
       if (before === null) fs.rmSync(p, { force: true });

@@ -38,10 +38,12 @@ export function noVisionModelMessage() {
     `(또는 ${SUGGESTED_VISION_MODELS.slice(1).join(', ')}). 설치 후 자동으로 사용되며, 설정의 "visionModel"로 지정할 수도 있습니다.`;
 }
 
+import {meter,reserve} from './usage.js';
 export async function describeImages({ config, files, prompt, signal }) {
   const model = await findVisionModel(config);
   if (!model) throw new Error(noVisionModelMessage());
   const images = files.map(readImageBase64);
+  const release=reserve(prompt+" ".repeat(2304*images.length));
   const res = await ollamaFetch(`${config.ollamaHost}/api/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -60,6 +62,7 @@ export async function describeImages({ config, files, prompt, signal }) {
   });
   if (!res.ok) throw new OllamaError(`Ollama ${res.status}: ${await res.text()}`, res.status);
   const json = await res.json();
+  meter('ollama',model,json,release);
   return { model, text: json.message?.content ?? '' };
 }
 

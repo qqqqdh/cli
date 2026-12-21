@@ -1,3 +1,5 @@
+import {permit,mask} from './guard.js';
+import { meter,reserve } from './usage.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +16,7 @@ export function checkProvider(name) {
 }
 
 // Do not pass prompts or model names through cmd.exe, even for npm installations.
-function executable(provider) {
+export function executable(provider) {
   const name = binaries[provider];
   if (process.platform !== 'win32') return [name];
   const directories = process.env.PATH.split(path.delimiter).filter(Boolean);
@@ -76,7 +78,10 @@ function collect(provider, state, line) {
 }
 
 export async function runCli(provider, { prompt, model, cwd, access = 'model', signal, timeoutMs = 180_000 }) {
+  permit(provider,access);
+  prompt=mask(prompt);
   const [command, ...prefix] = executable(provider);
+  const release=reserve(prompt);
   const { args, input } = invocation(provider, { prompt, model, access, timeoutMs });
   const timeout = AbortSignal.timeout(timeoutMs);
   signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -124,6 +129,7 @@ export async function runCli(provider, { prompt, model, cwd, access = 'model', s
         const detail = failure?.message || state.error || diagnostic.trim() || '최종 응답이 없습니다.';
         return reject(new Error(provider + ' CLI 실행 실패 (' + code + '): ' + detail));
       }
+      meter(provider, model, state.usage,release);
       resolve({ text: state.text.trim(), usage: state.usage ?? {} });
     });
     if (provider === 'antigravity') proc.stdin.write(input, 'utf8');

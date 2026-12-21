@@ -1,0 +1,54 @@
+name: Ollacode
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 2 * * 1'
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/code-nav/go.mod
+          cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run verify
+        env:
+          OLLACODE_SOAK_TURNS: ${{ github.event_name == 'schedule' && '10000' || '1000' }}
+      - run: npm run release:check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ollacode-${{ matrix.os }}-node${{ matrix.node }}
+          path: dist/*
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ollacode-windows-latest-node24
+          path: dist
+      - name: Check tag and create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f "dist/ollama-agent-cli-${GITHUB_REF_NAME#v}.tgz"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes

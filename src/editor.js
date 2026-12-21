@@ -1,7 +1,7 @@
 // A small terminal line editor: live completion menu, multi-line input, history,
 // bracketed paste, wide-character (Korean) aware cursor math, and arrow-key selection prompts.
 import readline from 'node:readline';
-import { cyan, gray, fitWidth, strWidth, stripAnsi, padEnd, charWidth } from './ui.js';
+import { green, red, cyan, gray, fitWidth, strWidth, stripAnsi, padEnd, charWidth } from './ui.js';
 
 const MENU_ROWS = 8;
 
@@ -121,7 +121,7 @@ export class Editor {
       let chars = o.keepTypeahead === false ? [] : this.typeahead.splice(0);
       let cur = chars.length;
       let histIdx = null, draft = null;
-      let menu = null, sel = 0, dismissed = null, historySearch = false;
+      let navigated = false, menu = null, sel = 0, dismissed = null, historySearch = false;
       let escAt = 0;
 
       const text = () => chars.join('');
@@ -159,6 +159,7 @@ export class Editor {
       };
 
       const updateMenu = () => {
+        navigated=false; sel=0;
         const t = text();
         if (dismissed === t) { menu = null; return; }
         dismissed = null;
@@ -200,22 +201,28 @@ export class Editor {
         const width = this.cols - 1;
         const extra = [];
         if (menu) {
-          const start = Math.max(0, Math.min(sel - Math.floor(MENU_ROWS / 2), menu.items.length - MENU_ROWS));
-          const visible = menu.items.slice(start, start + MENU_ROWS);
-          const labelW = Math.min(28, Math.max(...visible.map((it) => strWidth(it.label))) + 2);
+          const count = Math.max(1,Math.min(MENU_ROWS,(this.out.rows || 24)-lines.length-3));
+          const start = Math.max(0, Math.min(sel - Math.floor(count / 2), menu.items.length - count));
+          const visible = menu.items.slice(start, start + count);
+          const labelW = Math.min(Math.floor(width*0.55),28, Math.max(...visible.map((it) => strWidth(it.label))) + 2);
           visible.forEach((it, i) => {
             const active = start + i === sel;
-            const label = padEnd(it.label, labelW);
+            const label = it.desc ? padEnd(fitWidth(it.label,labelW), labelW) : it.label;
             const line = `${active ? cyan('❯ ') : '  '}${active ? cyan(label) : label}${it.desc ? gray(it.desc) : ''}`;
-            extra.push(fitWidth(active ? line : line, width));
+            extra.push(fitWidth(line, width));
           });
-          const pos = menu.items.length > MENU_ROWS ? ` ${sel + 1}/${menu.items.length}` : '';
-          extra.push(gray(fitWidth(`  ↑↓ 선택 · tab 완성 · enter 실행 · esc 닫기${pos}${menu.title ? ` · ${menu.title}` : ''}`, width)));
+          const pos = menu.items.length > count ? ` ${sel + 1}/${menu.items.length}` : '';
+          extra.push(gray(fitWidth(`  ↑↓ 선택 · tab 완성 · enter 선택 · esc 닫기${pos}${menu.title ? ` · ${menu.title}` : ''}`, width)));
         } else {
           for (const l of o.footer?.(text(), submitted()) ?? []) extra.push(fitWidth(l, width));
           if (chars.some((part) => part.source)) extra.push(gray(fitWidth('  Ctrl+O 원문 보기 · 블록 뒤에서 Backspace로 제거', width)));
         }
-        this.draw([...lines, ...extra], cursorLine, cursorCol);
+        // Keep long drafts scrollable without painting over terminal history.
+        const available = Math.max(2,(this.out.rows || 24)-1);
+        const reserve = Math.min(extra.length, available-1);
+        const height = available-reserve;
+        const start = Math.max(0,Math.min(cursorLine-Math.floor(height/2),lines.length-height));
+        this.draw([...lines.slice(start,start+height), ...extra.slice(0,reserve)], cursorLine-start, cursorCol);
       };
       this.redraw = () => render();
 
@@ -252,8 +259,9 @@ export class Editor {
           if (key.meta || name === 'enter') { insert('\n'); updateMenu(); return render(); }
           if (menu) {
             // The token is already complete (e.g. "@file.png"): send instead of re-accepting.
+            if (menu.path && !navigated && menu.replace) return finish(submitted());
             const typed = chars.slice(cur - menu.replace, cur).join('');
-            if (!menu.whole && typed === menu.items[sel].value.trimEnd()) return finish(submitted());
+            if (!menu.whole && !menu.items[sel].needsArg && typed === menu.items[sel].value.trimEnd()) return finish(submitted());
             if (accept(true)) return finish(submitted());
             return render();
           }
@@ -280,6 +288,7 @@ export class Editor {
 
         if (name === 'up' || name === 'down') {
           if (menu) {
+            navigated=true;
             const n = menu.items.length;
             sel = (sel + (name === 'up' ? n - 1 : 1)) % n;
             return render();
@@ -305,6 +314,7 @@ export class Editor {
           return render();
         }
 
+        if (['left','right','home','end'].includes(name) || (key.ctrl && ['a','e'].includes(name))) menu=null;
         if (name === 'left') { cur = key.ctrl || key.meta ? wordLeft(chars, cur) : Math.max(0, cur - 1); return render(); }
         if (name === 'right') { cur = key.ctrl || key.meta ? wordRight(chars, cur) : Math.min(chars.length, cur + 1); return render(); }
         if (name === 'home' || (key.ctrl && name === 'a')) { cur = lineStart(chars, cur); return render(); }
@@ -338,7 +348,7 @@ export class Editor {
   }
 
   /** Paged, wrapped view. Returning restores the active prompt and cursor. */
-  viewLines(title, lines) {
+  viewLines(title, lines, { diff = false } = {}) {
     const previousHandler = this.handler, previousRedraw = this.redraw;
     this.clearRegion();
     return new Promise((resolve) => {
@@ -360,7 +370,11 @@ export class Editor {
         }
         page = Math.max(1, (this.out.rows || 24) - 3);
         offset = Math.max(0, Math.min(offset, rows.length - page));
-        this.draw([fitWidth(title, width), ...rows.slice(offset, offset + page),
+        this.draw([fitWidth(title, width), ...rows.slice(offset, offset + page).map(row => {
+          if (!diff) return row;
+          if (/^(diff --git |@@|--- |\+\+\+ )/.test(row)) return cyan(row);
+          return row.startsWith('+') ? green(row) : row.startsWith('-') ? red(row) : row;
+        }),
           gray(fitWidth(`${offset + 1}–${Math.min(rows.length, offset + page)}/${rows.length} · ↑↓ PgUp/PgDn · Esc 돌아가기`, width))]);
       };
       this.handler = (_, key) => {
@@ -371,6 +385,14 @@ export class Editor {
           case 'pagedown': offset += page; break;
           case 'home': offset = 0; break;
           case 'end': offset = rows.length; break;
+          case 'n': case 'p': {
+            if (!diff) return;
+            const step = key.name==='n' ? 1 : -1;
+            for (let i=offset+step; i>=0 && i<rows.length; i+=step) {
+              if (rows[i].startsWith('@@')) { offset=i; break; }
+            }
+            break;
+          }
           case 'escape': case 'return': case 'q':
             this.clearRegion();
             this.handler = previousHandler;
@@ -397,12 +419,18 @@ export class Editor {
       let sel = initial;
       const render = () => {
         const w = this.cols - 1;
-        const lines = [fitWidth(title, w), ...detail.map((l) => fitWidth(l, w))];
-        items.forEach((it, i) => {
+        const detailRows = Math.max(0,(this.out.rows || 24)-items.length-4);
+        const lines = [fitWidth(title,w), ...detail.slice(0,detailRows).map(l=>fitWidth(l,w))];
+        if (detailRows && detailRows < detail.length) lines[lines.length-1] = gray('… 전체 변경 보기');
+        const count = Math.max(1,(this.out.rows || 24)-lines.length-2);
+        const start = Math.max(0,Math.min(sel-Math.floor(count/2),items.length-count));
+        items.slice(start,start+count).forEach((it, index) => {
+          const i = start+index;
           const label = `${i + 1}. ${it.label}`;
-          lines.push(fitWidth(i === sel ? cyan(`❯ ${label}`) : `  ${label}`, w) + (it.hint ? gray(` ${it.hint}`) : ''));
+          lines.push(fitWidth((i === sel ? cyan(`❯ ${label}`) : `  ${label}`) + (it.hint ? gray(` ${it.hint}`) : ''), w));
         });
-        lines.push(gray(fitWidth('  ↑↓ 이동 · enter 선택 · 숫자 바로 선택 · esc 취소', w)));
+        lines.push(gray(fitWidth(items.length>9 ? '  ↑↓ 이동 · Home/End · enter 선택 · esc 취소' :
+          '  ↑↓ 이동 · enter 선택 · 숫자 바로 선택 · esc 취소', w)));
         this.draw(lines, lines.length - 1, 0);
       };
       this.redraw = render;
@@ -414,12 +442,13 @@ export class Editor {
       };
       this.handler = (s, key) => {
         if (key.name === 'paste') return;
+        if (key.name === 'home' || key.name === 'end') { sel = key.name==='home' ? 0 : items.length-1; return render(); }
         if (key.name === 'up') { sel = (sel + items.length - 1) % items.length; return render(); }
         if (key.name === 'down' || key.name === 'tab') { sel = (sel + 1) % items.length; return render(); }
         if (key.name === 'return') return done(sel);
         if (key.name === 'escape' || (key.ctrl && key.name === 'c')) return done(-1);
         const n = Number(s);
-        if (n >= 1 && n <= items.length) return done(n - 1);
+        if (items.length <= 9 && n >= 1 && n <= items.length) return done(n - 1);
       };
       render();
     });

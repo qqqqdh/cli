@@ -1,3 +1,4 @@
+import { trusted } from './trust.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,7 +90,9 @@ export function loadConfig(cwd, { initializeUser = true } = {}) {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
     fs.writeFileSync(USER_CONFIG, JSON.stringify(DEFAULT_CONFIG, null, 2));
   }
-  const layers = [readJson(USER_CONFIG), readJson(projectConfigPath(cwd))];
+  const project = trusted(cwd) ? readJson(projectConfigPath(cwd)) : null;
+  if (project) delete project.permissionMode;
+  const layers = [readJson(USER_CONFIG), project];
   const config = structuredClone(DEFAULT_CONFIG);
   for (const layer of layers) {
     if (!layer) continue;

@@ -65,7 +65,7 @@ export function fitWidth(s, max) {
     out += m[2];
     w += cw;
   }
-  return out + '…\x1b[0m';
+  return out + '…' + (tty ? '\x1b[0m' : '');
 }
 
 export const padEnd = (s, width) => s + ' '.repeat(Math.max(0, width - strWidth(s)));
@@ -87,7 +87,10 @@ export function spinner(text) {
   const start = Date.now();
   const render = () => {
     const secs = ((Date.now() - start) / 1000).toFixed(0);
-    process.stdout.write(`\r\x1b[2K${cyan(FRAMES[i++ % FRAMES.length])} ${dim(`${text} (${secs}s · esc 중단)`)}`);
+    const width = Math.max(12, (process.stdout.columns || 80) - 1);
+    const tail = '  ' + secs + 's · Esc 중단';
+    process.stdout.write('\r\x1b[2K' + cyan(FRAMES[i++ % FRAMES.length]) + ' ' +
+      fitWidth(text, Math.max(1,width-strWidth(tail)-2)) + dim(tail));
   };
   render();
   const timer = setInterval(render, 100);

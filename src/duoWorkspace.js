@@ -3,9 +3,11 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 // Compare file content, including untracked files, without following symlinks.
-// Reuse digests for files whose identity, timestamps and mode have not changed.
+// Coarse filesystem timestamps can hide equal-length writes in the same tick.
+// Cache only stable files, never a digest captured near the last modification.
 async function workspaceSnapshot(root, previous = new Map(), signal) {
   const files = new Map();
+  const stableBefore = BigInt(Date.now() - 3000) * 1000000n;
   async function visit(directory, prefix) {
     for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
       signal?.throwIfAborted();
@@ -20,10 +22,11 @@ async function workspaceSnapshot(root, previous = new Map(), signal) {
         const stat = await fs.promises.stat(full, { bigint: true });
         const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.mode].join(':');
         const cached = previous.get(relative);
-        if (cached?.stamp === stamp) { files.set(relative, cached); continue; }
+        if (cached?.stable && cached.stamp === stamp) { files.set(relative, cached); continue; }
+        const stable = stat.mtimeNs < stableBefore && stat.ctimeNs < stableBefore;
         const hash = createHash('sha256');
         for await (const chunk of fs.createReadStream(full, { signal })) hash.update(chunk);
-        files.set(relative, { stamp, digest: stat.mode + ':' + hash.digest('hex') });
+        files.set(relative, { stamp, stable, digest: stat.mode + ':' + hash.digest('hex') });
       }
     }
   }

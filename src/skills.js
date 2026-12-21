@@ -1,3 +1,4 @@
+import { trusted } from './trust.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,7 +48,7 @@ export class SkillRegistry {
       { dir: path.join(this.cwd, '.claude', 'skills'), source: 'project', core: true },
       { dir: path.join(this.cwd, '.agents', 'skills'), source: 'project', core: true },
       ...this.externalDirs.map((d) => ({ dir: expandHome(d), source: labelFor(d), core: false })),
-    ];
+    ].filter(d=>d.source!=='project'||trusted(this.cwd));
   }
 
   reload() {

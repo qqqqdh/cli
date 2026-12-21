@@ -66,7 +66,7 @@ export function listSessions(cwd, limit = 30) {
     .filter(Boolean)
     .sort((a, b) => b.updated.localeCompare(a.updated));
   const here = sessions.filter((s) => s.cwd === cwd);
-  return [...here, ...sessions.filter((s) => s.cwd !== cwd)].slice(0, limit);
+  return here.slice(0, limit);
 }
 
 export function exportMarkdown(messages) {

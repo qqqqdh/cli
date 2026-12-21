@@ -1,3 +1,4 @@
+import {budget,track} from './usage.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -31,6 +32,7 @@ function runParticipant(provider, options) {
 }
 
 export async function runDuo(name, input, { cwd, signal, config, run = runParticipant, progress = async () => {} }) {
+  if (process.env.OLLACODE_DUO_CHILD==='1') throw Error('Duo 중첩 실행은 지원하지 않습니다.');
   if (!tools.some((t) => t.name === name)) throw new Error('알 수 없는 Duo 도구: ' + name);
   const { goal, architect = 'antigravity', reviewer = 'codex', ...extra } = input ?? {};
   if (Object.keys(extra).length) throw new Error('지원하지 않는 Duo 인수: ' + Object.keys(extra).join(', '));
@@ -134,7 +136,8 @@ export async function serveDuo(root) {
       const progress = async (message, progress) => {
         if (token !== undefined) await ctx.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress, ...(params.name === 'duo_plan' ? { total: 2 } : {}), message } });
       };
-      const text = await runDuo(params.name, params.arguments, { cwd, signal, config, progress });
+      budget(config.taskTokenBudget??0);
+      const text = await track(cwd,'mcp '+params.name,()=>runDuo(params.name, params.arguments, { cwd, signal, config, progress }));
       return { content: [{ type: 'text', text }] };
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: err.message }] };

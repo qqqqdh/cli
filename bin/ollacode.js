@@ -1,7 +1,18 @@
 #!/usr/bin/env node
-import { main } from '../src/index.js';
-
-main(process.argv.slice(2)).catch((e) => {
-  console.error(e?.stack ?? e);
+import {existsSync} from 'node:fs';
+const argv=process.argv.slice(2);
+async function boot(){
+  const {update,source}=await import('../src/update.js');
+  if(argv[0]==='update')return console.log(update(argv.slice(1)));
+  const src=['service-worker','queue-worker'].includes(argv[0])?new URL('../src/',import.meta.url):source(argv.length===0&&process.stdin.isTTY);
+  if(existsSync(new URL('help.js',src))&&argv.length===1&&['-h','--help','-v','--version'].includes(argv[0])){
+    const {USAGE,installedVersion}=await import(new URL('help.js',src));
+    return console.log(['-h','--help'].includes(argv[0])?USAGE:installedVersion());
+  }
+  const {main}=await import(new URL('index.js',src));
+  return main(argv);
+}
+boot().catch((e) => {
+  console.error(process.env.OLLACODE_DEBUG ? e?.stack ?? e : '✗ ' + (e?.message ?? e) + '\n  ollacode --help');
   process.exit(1);
 });

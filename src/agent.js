@@ -1,3 +1,4 @@
+import {EditSession} from './editSession.js';
 import {permit,restrictTool} from './guard.js';
 import {trusted} from './trust.js';
 import {compactTools,savings} from './economy.js';
@@ -70,7 +71,13 @@ export class Agent {
     this.reset();
   }
 
+  disconnect(){
+    this.editSession?.reset();
+    this.editSession=null;
+  }
+
   reset() {
+    this.disconnect();
     this.snapshot = null;
     this.checkpoint = null;
     this.hinted = new Set();
@@ -96,6 +103,10 @@ export class Agent {
   get model() { return this.local ? this.selectedModel : [this.config.provider, this.selectedModel].filter(Boolean).join('/'); }
   chat(options) {
     if (this.local) return chatStream(options);
+    if(options.preview&&this.config.persistent!==false){
+      this.editSession??=new EditSession(this.config.provider,this.selectedModel);
+      options.session=this.editSession;
+    }
     return cliChat(this.config.provider, { ...options, model: this.selectedModel }, this.cwd);
   }
   get fast() { return !!this.config.fast; }
@@ -111,6 +122,7 @@ export class Agent {
   }
 
   async setModel(model) {
+    this.disconnect();
     if (this.local) {
       this.config.model = model;
       this.capabilities = await modelCapabilities(this.config.ollamaHost, model);
@@ -459,6 +471,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
           model: this.model,
           messages,
           tools,
+          preview:part=>{stopSpin();md.push(part);content+=part;},
           think: this.think,
           keepAlive: this.config.keepAlive,
           options: this.chatOptions(),

@@ -64,6 +64,7 @@ export const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama ·
   -f, --fast                    빠른 모드 (저사양 PC용)
       --ponytail <레벨>         Ponytail 모드 (${PONYTAIL_LEVELS.join('|')})
       --yolo                    모든 도구를 확인 없이 실행
+      --one-shot                편집 모드에서 요청별 새 외부 프로세스 사용
       --restricted              기본 에이전트의 파일 경로 제한 및 셸·MCP 차단
       --no-mcp                  MCP 서버 연결 안 함
       --max-turns <횟수>        요청당 모델 응답 라운드 한도 (기본 30)

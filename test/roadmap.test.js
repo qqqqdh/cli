@@ -248,3 +248,20 @@ test('2.0.5 team mailbox delivers during work and deduplicates',async()=>{
     assert.throws(()=>post(home,id,'../','x'));
   }finally{room.close();}
 });
+test('2.0.6 stream only answers, preserve escaped content, send deltas and reset context',async()=>{
+  const {EditSession,answerStream}=await import('../src/editSession.js');
+  let out='';
+  const send=answerStream(s=>out+=s);
+  for(const c of JSON.stringify({answer:'hi\n한글🙂"'}))send(c);
+  assert.equal(out,'hi\n한글🙂"');
+  answerStream(s=>assert.fail(s))('{"tool":"run_shell","arguments":{"answer":"no"}}');
+  const calls=[];
+  const fake={close(){this.child=null},async ask(prompt,show){this.child={};calls.push(prompt);show('{"answer":"OK"}');return '{"answer":"OK"}';}};
+  const session=new EditSession('claude',null,fake);
+  const first=[{role:'user',content:'long initial request'}];
+  await session.request(first,[],'',()=>{});
+  await session.request([...first,{role:'assistant',content:'OK'},{role:'user',content:'next'}],[],'',()=>{});
+  assert.doesNotMatch(calls[1],/long initial/);
+  await session.request([{role:'user',content:'changed'}],[],'',()=>{});
+  assert.doesNotMatch(calls[2],/additionalMessages/);
+});

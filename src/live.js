@@ -105,6 +105,7 @@ export class Live {
         if(this.child)this.dispatch();
         else this.open(signal).catch(e=>this.close(e));
       });
+      this.lastUsage=result.usage??{};
       meter(this.provider,this.model,result.usage);
       return result.text;
     }catch(e){this.close();throw e;}

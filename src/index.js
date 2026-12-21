@@ -82,6 +82,7 @@ export async function main(argv) {
       image: { type: 'string', short: 'i', multiple: true },
       continue: { type: 'boolean', short: 'c' },
       resume: { type: 'boolean', short: 'r' },
+      'one-shot': {type:'boolean'},
       restricted: {type:'boolean'},
       ponytail: { type: 'string' },
       fast: { type: 'boolean', short: 'f' },
@@ -98,6 +99,7 @@ export async function main(argv) {
   if (values.help) return println(USAGE);
   if (values.version) return println(installedVersion());
 
+  if(values['one-shot'])config.persistent=false;
   if(values.restricted){config.restricted=true;values['no-mcp']=true;config.permissionMode='ask';}
   config.provider = checkProvider(values.provider ?? config.provider);
   config.maxTurns = Number(values['max-turns'] ?? config.maxTurns);
@@ -122,6 +124,8 @@ export async function main(argv) {
     prompt = await new Promise((r) => { let s = ''; process.stdin.on('data', (d) => (s += d)).on('end', () => r(s)); });
   }
   const interactive = prompt === undefined;
+  // Piped and print calls are single requests. Preserve the stateless CLI protocol.
+  if(!interactive)config.persistent=false;
 
   const servers = values['no-mcp'] ? {} : config.mcpServers;
   const names = Object.entries(servers).filter(([, d]) => !d.disabled).map(([n]) => n);
@@ -146,6 +150,7 @@ export async function main(argv) {
       console.error(messageFor(e, config.provider));
       process.exitCode = 1;
     } finally {
+      agent.disconnect();
       await mcp.closeAll();
     }
     return;

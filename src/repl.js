@@ -152,6 +152,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
           signal.throwIfAborted(); return result;
         }));
       } finally {
+        other.disconnect();
         agent.undoStack.push(...other.undoStack);
         saveSession({...newSession(cwd,other.selectedModel),provider,messages:other.messages});
       }
@@ -800,6 +801,7 @@ export async function startRepl({ agent, mcp, skills, config, cwd, connecting, r
 
   clearInterval(ticker);
   live?.close();
+  agent.disconnect();
   await jobs.stop();
   editor.restore();
 }

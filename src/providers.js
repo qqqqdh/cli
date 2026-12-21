@@ -147,7 +147,12 @@ export async function* cliChat(provider, options, cwd) {
   const prompt = ['Act as the model for Ollacode. The JSON below contains the conversation in role order.',
     'Use only the supplied tools through the response contract. Do not use native tools.',
     contract, JSON.stringify({ messages: options.messages, tools })].join('\n');
-  const { text, usage } = await runCli(provider, { prompt, model: options.model, cwd, signal: options.signal });
+  let shown='';
+  const {text,usage}=options.session
+    ?await options.session.request(options.messages,tools,contract,part=>{
+      if(options.preview){shown+=part;options.preview(part);}
+    },options.signal)
+    :await runCli(provider,{prompt,model:options.model,cwd,signal:options.signal});
   let message = { content: text };
   if (tools.length) {
     const unwrapped = text.replace(/^\x60{3}(?:json)?\s*\n([\s\S]*?)\n\x60{3}$/i, '$1');
@@ -159,5 +164,6 @@ export async function* cliChat(provider, options, cwd) {
     else if (reply?.tool) throw new Error(provider + ' CLI의 도구 호출 인수가 잘못되었습니다.');
   }
   const inputTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+  if(shown&&message.content?.startsWith(shown))message.content=message.content.slice(shown.length);
   yield { message, done: true, prompt_eval_count: inputTokens, eval_count: usage.output_tokens ?? 0 };
 }

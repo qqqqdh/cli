@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 test('the default code-nav server finds Go definitions and callers in the selected workspace', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ollacode 코드 탐색-'));
-  t.after(() => fs.rmSync(project, {recursive: true, force: true}));
+  t.after(() => fs.promises.rm(project, {recursive: true, force: true, maxRetries: 8, retryDelay: 100}));
   const home = t.mock.method(os, 'homedir', () => project);
   const { loadConfig } = await import('../src/config.js');
   const { McpManager } = await import('../src/mcp.js');

@@ -23,6 +23,15 @@ async function check(root,base) {
     (await git(root,'status','--porcelain','--untracked-files=all')).trim())
     throw Error('커밋한 Git 루트와 깨끗한 작업 폴더가 필요합니다. 현재 변경을 먼저 보존하세요.');
 }
+// Linked worktrees share the object store, including identical blobs on Windows.
+export function patchQueue(write,signal) {
+  let tail=Promise.resolve();
+  return (...args)=>{
+    const next=tail.then(()=>{signal.throwIfAborted();return write(...args)});
+    tail=next.catch(()=>{});
+    return next;
+  };
+}
 async function patch(dir,base,file) {
   const id=path.basename(path.dirname(dir));
   const exclude=['inbox*','outbox*'].map(k=>':(exclude).ollacode-'+id+'.'+k);
@@ -105,6 +114,7 @@ export async function team(root,input='list',{signal=new AbortController().signa
       report('구현 · '+providers.join(' / '));
       const mail=mailbox(dir,id,report);
       data.messages=mail.history;
+      const stage=patchQueue(patch,signal);
       const jobs=await executePlan(plan,async(name,i)=>{
         signal.throwIfAborted();
         const handoff=plan[name].after.map(dep=>dep+" · "+data.reports[dep].slice(0,3500)+'\nPredecessor patch (reference only):\n'+mask(fs.readFileSync(path.join(dir,dep+'.patch'),'utf8').slice(0,16000))).join("\n");
@@ -139,7 +149,7 @@ export async function team(root,input='list',{signal=new AbortController().signa
         if(!/TEAM_OK\s*$/.test(text))throw Error(name+' 완료 확인 실패');
         if(await head(cwd)!==base)throw Error(name+' HEAD 변경 감지');
         const file=path.join(dir,name+'.patch');
-        if(!await patch(cwd,base,file))throw Error(name+' 변경 없음 · 작업 분담 확인 필요');
+        if(!await stage(cwd,base,file))throw Error(name+' 변경 없음 · 작업 분담 확인 필요');
         report(name+' · 구현 완료 · '+((worker.ended-worker.started)/1000).toFixed(1)+'초');
         save();
         return file;

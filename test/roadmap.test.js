@@ -308,3 +308,20 @@ test('2.0.9 Git registration completes one metadata directory at a time',async()
   await assert.rejects(registerWorktrees(async()=>{count++;ac.abort()},ac.signal),{name:'AbortError'});
   assert.equal(count,1);
 });
+test('2.0.10 shared Git writes serialize, propagate errors and respect cancellation',async()=>{
+  const {patchQueue}=await import('../src/team.js');
+  const ac=new AbortController(),events=[];
+  const stage=patchQueue(async i=>{
+    events.push(i);
+    await new Promise(resolve=>setImmediate(resolve));
+    events.push(-i);
+    if(i===1)throw Error('locked');
+    if(i===2)ac.abort();
+    return i;
+  },ac.signal);
+  const [a,b,c]=await Promise.allSettled([stage(1),stage(2),stage(3)]);
+  assert.deepEqual(events,[1,-1,2,-2]);
+  assert.equal(a.reason.message,'locked');
+  assert.equal(b.value,2);
+  assert.equal(c.reason.name,'AbortError');
+});

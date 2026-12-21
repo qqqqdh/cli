@@ -41,7 +41,7 @@ jobs:
           name: ollacode-${{ matrix.os }}-node${{ matrix.node }}
           path: dist/*
   release:
-    if: github.ref == 'refs/tags/v2.0.9' && github.event_name == 'push' && github.repository == 'qqqqdh/cli'
+    if: github.ref == 'refs/tags/v2.0.10' && github.event_name == 'push' && github.repository == 'qqqqdh/cli'
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -56,5 +56,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test -f "dist/ollama-agent-cli-${GITHUB_REF_NAME#v}.tgz"
-          (cd dist && sha256sum -c "ollama-agent-cli-2.0.9.tgz.sha256")
-          gh release create "$GITHUB_REF_NAME" dist/ollama-agent-cli-2.0.9.tgz dist/ollama-agent-cli-2.0.9.tgz.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "Ollacode 2.0.9" --notes "터미널 편집 세션 유지, 세 CLI 병렬 협업, Docker 격리 검증, 로그인 시 작업 서버 시작 옵션 및 업데이트 채널. Node.js 22.19 이상과 Git이 필요합니다. 설치 파일의 SHA-256을 확인하세요."
+          (cd dist && sha256sum -c "ollama-agent-cli-2.0.10.tgz.sha256")
+          gh release create "$GITHUB_REF_NAME" dist/ollama-agent-cli-2.0.10.tgz dist/ollama-agent-cli-2.0.10.tgz.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "Ollacode 2.0.10" --notes "터미널 편집 세션 유지, 세 CLI 병렬 협업, Docker 격리 검증, 로그인 시 작업 서버 시작 옵션 및 업데이트 채널. Node.js 22.19 이상과 Git이 필요합니다. 설치 파일의 SHA-256을 확인하세요."

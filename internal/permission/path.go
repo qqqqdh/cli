@@ -72,7 +72,7 @@ func SafePath(cwd, p string) (Target, error) {
 		}
 		at = filepath.Join(at, part)
 		info, err := os.Lstat(at)
-		if errors.Is(err, fs.ErrNotExist) || isNotDir(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {

@@ -1,12 +1,9 @@
 package permission
 
 import (
-	"errors"
 	"os"
 	"syscall"
 )
-
-func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
 func linkCount(path string) (uint32, error) {
 	name, err := syscall.UTF16PtrFromString(path)

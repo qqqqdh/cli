@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestSafePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]error{
-		".": nil, "": nil, "sub/a.txt": nil, "sub/../sub/a.txt": nil, "missing/x": nil, "sub/a.txt/x": nil,
+		".": nil, "": nil, "sub/a.txt": nil, "sub/../sub/a.txt": nil, "missing/x": nil,
 		filepath.Join(dir, "sub"): nil, "environment": nil, "my.env": nil, "secretary": nil, "\u017fecret": nil, "..name": nil,
 		"..": ErrOutside, "../x": ErrOutside, "sub/../../x": ErrOutside,
 		".env": ErrSensitive, ".ENV.local": ErrSensitive, "sub/.git/config": ErrSensitive, "Secrets.json": ErrSensitive, "secret": ErrSensitive,
@@ -28,7 +29,9 @@ func TestSafePath(t *testing.T) {
 		cases[`Z:\x`], cases[`Z:x`], cases[`\\server\share\x`], cases[`\x`] = ErrOutside, ErrOutside, ErrOutside, ErrOutside
 		cases[`sub\a.txt`] = nil
 		cases["a:b"] = ErrOutside // a drive, as in path.resolve
+		cases["sub/a.txt/x"] = nil
 	} else {
+		cases["sub/a.txt/x"] = syscall.ENOTDIR
 		cases["a:b"] = ErrSensitive
 	}
 	for p, want := range cases {

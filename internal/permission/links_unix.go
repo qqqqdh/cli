@@ -8,8 +8,6 @@ import (
 	"syscall"
 )
 
-func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
-
 func count(info os.FileInfo) (uint32, error) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

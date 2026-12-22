@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 )
@@ -67,6 +68,24 @@ func (r *Run) restore(ctx context.Context, dir *os.Root) error {
 	if _, err = s.Plan.Waves(); err != nil {
 		return err
 	}
+	delivered := 0
+	for key, seen := range s.MailSeen {
+		if !seen || key == "" {
+			return invalid
+		}
+		if !strings.Contains(key, "\x00") {
+			delivered++
+		}
+	}
+	for _, line := range s.Messages {
+		if !strings.HasPrefix(line, "메시지 오류 · ") {
+			r.mail.history = append(r.mail.history, line)
+		}
+	}
+	if s.MailSeen == nil || delivered != len(r.mail.history) || delivered > 60 {
+		return invalid
+	}
+	r.mail.seen = s.MailSeen
 	latest := map[string]*attempt{}
 	for _, a := range s.Attempts {
 		if a == nil || !slices.Contains(workers, a.Provider) || a.Started <= 0 || a.Ended < a.Started || latest[a.Provider] != nil && latest[a.Provider].Error == "" {

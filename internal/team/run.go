@@ -46,6 +46,7 @@ type record struct {
 	Attempts     []*attempt          `json:"attempts"`
 	Reports      map[string]string   `json:"reports"`
 	Messages     []string            `json:"messages"`
+	MailSeen     map[string]bool     `json:"mailSeen"`
 	Current      string              `json:"current,omitempty"`
 	Remaining    []string            `json:"remaining,omitempty"`
 	History      []string            `json:"history"`
@@ -140,6 +141,8 @@ func (r *Run) execute(ctx context.Context) error {
 	if err := r.save("작업 중"); err != nil {
 		return err
 	}
+	// Worker saves must not read the live mailbox map until polling stops.
+	r.state.MailSeen = nil
 	mailCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	drained := make(chan error, 1)
@@ -154,6 +157,7 @@ func (r *Run) execute(ctx context.Context) error {
 	jobs, err := ExecutePlan(ctx, r.state.Plan, r.work)
 	stop()
 	err = errors.Join(err, <-drained, ctx.Err())
+	r.state.MailSeen = r.mail.seen
 	for _, job := range jobs {
 		if job.Err != nil {
 			err = errors.Join(err, job.Err)

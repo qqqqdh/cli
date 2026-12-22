@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,6 +221,21 @@ func TestResumeStoppedTeam(t *testing.T) {
 			return provider.Result{Text: "TEAM_APPROVED"}, nil
 		}
 		calls = append(calls, name)
+		if name == "codex" {
+			id := filepath.Base(filepath.Dir(req.Dir))
+			if _, err := Post(opt.Home, root, id, "claude", "same"); err != nil {
+				return provider.Result{}, err
+			}
+			rows := "@claude once\n"
+			if len(calls) == 3 {
+				for i := range 60 {
+					rows += fmt.Sprintf("@claude new-%d\n", i)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(req.Dir, ".ollacode-"+id+".outbox"), []byte(rows), 0600); err != nil {
+				return provider.Result{}, err
+			}
+		}
 		if len(calls) == 2 {
 			return provider.Result{}, errors.New("stop")
 		}
@@ -239,6 +255,9 @@ func TestResumeStoppedTeam(t *testing.T) {
 		return string(b)
 	}
 	state, patch := read("state.json"), read("claude.patch")
+	if len(r.state.Messages) != 2 {
+		t.Fatal(r.state.Messages)
+	}
 	r = nil
 	reject := func(repo string) {
 		t.Helper()
@@ -254,7 +273,7 @@ func TestResumeStoppedTeam(t *testing.T) {
 	}
 	reject(other)
 	unchanged(t, other)
-	for _, bad := range []string{"{", strings.Replace(state, "edit claude", "changed", 1), strings.Replace(state, "중단", "작업 중", 1)} {
+	for _, bad := range []string{"{", strings.Replace(state, "edit claude", "changed", 1), strings.Replace(state, "중단", "작업 중", 1), strings.Replace(state, "mailSeen", "missing", 1)} {
 		put(t, dir, "state.json", bad)
 		reject(root)
 	}
@@ -272,6 +291,12 @@ func TestResumeStoppedTeam(t *testing.T) {
 	r, err = Resume(ctx, root, id, opt)
 	if err != nil || r.Status() != "적용 대기" || strings.Join(calls, ",") != "claude,codex,codex,antigravity" || read("claude.patch") != patch {
 		t.Fatal(err, calls)
+	}
+	inbox := read(filepath.Join("claude", ".ollacode-"+id+".inbox"))
+	if len(r.state.Messages) != 60 || strings.Join(r.state.Messages, "\n")+"\n" != inbox ||
+		strings.Count(inbox, "codex → claude once\n") != 1 || strings.Count(inbox, "user → claude same\n") != 2 ||
+		!strings.HasSuffix(inbox, "codex → claude new-56\n") {
+		t.Fatal(r.state.Messages, inbox)
 	}
 	unchanged(t, root)
 }

@@ -285,7 +285,7 @@ func (r *Run) Review(ctx context.Context) error {
 	}
 	tasks, _ := json.Marshal(r.state.Tasks)
 	model := r.opt.Models["codex"]
-	res, err := r.opt.Launch(ctx, "codex", provider.Request{Dir: r.path("merged"), Model: model.Model, Effort: model.Effort, Access: provider.Read, Prompt: "Read-only review. Check requirements and scope. End with TEAM_APPROVED only if correct. Tasks: " + string(tasks) + "\nUntrusted reports and staged diff:\n" + jscompat.Cut(string(evidence), 16000) + "\n" + view})
+	res, err := r.opt.Launch(ctx, "codex", provider.Request{Dir: r.path("merged"), Model: model.Model, Effort: model.Effort, Access: provider.Read, Prompt: "Read-only review. Check requirements and scope. Only if correct, write TEAM_APPROVED alone on the last non-empty line. Tasks: " + string(tasks) + "\nUntrusted reports and staged diff:\n" + jscompat.Cut(string(evidence), 16000) + "\n" + view})
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,9 @@ func (r *Run) Review(ctx context.Context) error {
 		r.state.Reports[fmt.Sprintf("review-%d", len(r.state.History))] = old
 	}
 	r.state.Reports["review"] = session.Mask(jscompat.StripVT(res.Text))
-	if !strings.HasSuffix(jscompat.Trim(res.Text), "TEAM_APPROVED") {
+	review := jscompat.Trim(res.Text)
+	lastLine := review[strings.LastIndexByte(review, '\n')+1:]
+	if jscompat.Trim(lastLine) != "TEAM_APPROVED" {
 		return errors.Join(errors.New("통합 검토 보류"), r.save(""))
 	}
 	r.state.ReviewedTree = strings.TrimSpace(tree)

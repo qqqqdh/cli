@@ -77,18 +77,15 @@ func TestTeamRetryReviewAndApply(t *testing.T) {
 	var mu sync.Mutex
 	counts := map[string]int{}
 	ready := make(chan struct{})
-	var cross, review int
+	var cross int
+	review := "needs review"
 	opt.Launch = func(ctx context.Context, name string, req provider.Request) (provider.Result, error) {
 		if req.Access == provider.Read {
 			if filepath.Base(req.Dir) == "claude" && name == "codex" {
 				cross++
 				return provider.Result{Text: "looks good"}, nil
 			}
-			review++
-			if review == 1 {
-				return provider.Result{Text: "needs review"}, nil
-			}
-			return provider.Result{Text: "TEAM_APPROVED"}, nil
+			return provider.Result{Text: review}, nil
 		}
 		mu.Lock()
 		counts[name]++
@@ -134,8 +131,15 @@ func TestTeamRetryReviewAndApply(t *testing.T) {
 		t.Fatal("applied rejected review")
 	}
 	unchanged(t, root)
-	if err = r.Review(ctx); err != nil {
-		t.Fatal(err)
+	for _, review = range []string{"NOT_TEAM_APPROVED", "Do not emit TEAM_APPROVED", "TEAM_APPROVED\nRejected"} {
+		if err = r.Review(ctx); err == nil || r.Status() != "검토 보류" || r.Apply(ctx, nil) == nil {
+			t.Fatalf("review %q: %s, %v", review, r.Status(), err)
+		}
+		unchanged(t, root)
+	}
+	review = "Checked all tasks.\r\nTEAM_APPROVED\r\n \r\n"
+	if err = r.Review(ctx); err != nil || r.Status() != "적용 대기" {
+		t.Fatal(r.Status(), err)
 	}
 	if r.Apply(ctx, func(s string) string { return s + "+extra\n" }) == nil {
 		t.Fatal("edited bytes accepted")

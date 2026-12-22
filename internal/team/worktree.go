@@ -92,12 +92,19 @@ func (r *Run) patch(ctx context.Context, name string) (string, error) {
 	if strings.TrimSpace(head) != r.state.Base {
 		return "", errors.New("HEAD 변경 감지")
 	}
-	prefix := ":(exclude).ollacode-" + filepath.Base(r.dir)
-	paths := []string{"--", ".", prefix + ".inbox*", prefix + ".outbox*"}
-	if _, err := git(ctx, dir, "", append([]string{"add", "-A"}, paths...)...); err != nil {
+	if _, err := git(ctx, dir, "", append([]string{"add", "-A"}, r.patchPaths()...)...); err != nil {
 		return "", err
 	}
-	diff, err := git(ctx, dir, "", append([]string{"diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", r.state.Base}, paths...)...)
+	return r.staged(ctx, name)
+}
+
+func (r *Run) patchPaths() []string {
+	prefix := ":(exclude).ollacode-" + filepath.Base(r.dir)
+	return []string{"--", ".", prefix + ".inbox*", prefix + ".outbox*"}
+}
+
+func (r *Run) staged(ctx context.Context, name string) (string, error) {
+	diff, err := git(ctx, r.path(name), "", append([]string{"diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", r.state.Base}, r.patchPaths()...)...)
 	if err != nil {
 		return "", err
 	}

@@ -208,3 +208,70 @@ func TestTeamConflictAndFullApply(t *testing.T) {
 		t.Fatal(r.state.History)
 	}
 }
+
+func TestResumeStoppedTeam(t *testing.T) {
+	root, p, opt := setupTeam(t)
+	p["codex"] = Task{"second", []string{"claude"}}
+	p["antigravity"] = Task{"last", []string{"codex"}}
+	ctx := t.Context()
+	var calls []string
+	opt.Launch = func(_ context.Context, name string, req provider.Request) (provider.Result, error) {
+		if req.Access == provider.Read {
+			return provider.Result{Text: "TEAM_APPROVED"}, nil
+		}
+		calls = append(calls, name)
+		if len(calls) == 2 {
+			return provider.Result{}, errors.New("stop")
+		}
+		return provider.Result{Text: "TEAM_OK"}, os.WriteFile(filepath.Join(req.Dir, name), []byte("new\n"), 0600)
+	}
+	r, err := Start(ctx, root, p, opt)
+	if err == nil || r == nil || r.Status() != "중단" || strings.Join(calls, ",") != "claude,codex" {
+		t.Fatal(err, calls)
+	}
+	dir := r.Dir()
+	id := filepath.Base(dir)
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	state, patch := read("state.json"), read("claude.patch")
+	r = nil
+	reject := func(repo string) {
+		t.Helper()
+		before := read("state.json")
+		if got, err := Resume(ctx, repo, id, opt); err == nil || got != nil || len(calls) != 2 || before != read("state.json") {
+			t.Fatal(err, calls)
+		}
+		unchanged(t, root)
+	}
+	other := t.TempDir()
+	if _, err := git(ctx, root, "", "clone", "-q", root, other); err != nil {
+		t.Fatal(err)
+	}
+	reject(other)
+	unchanged(t, other)
+	for _, bad := range []string{"{", strings.Replace(state, "edit claude", "changed", 1), strings.Replace(state, "중단", "작업 중", 1)} {
+		put(t, dir, "state.json", bad)
+		reject(root)
+	}
+	put(t, dir, "state.json", state)
+	if read("claude.patch") != patch {
+		t.Fatal("patch changed")
+	}
+	if err := os.Remove(filepath.Join(dir, "claude.patch")); err != nil {
+		t.Fatal(err)
+	}
+	reject(root)
+	put(t, dir, "claude.patch", patch+"bad")
+	reject(root)
+	put(t, dir, "claude.patch", patch)
+	r, err = Resume(ctx, root, id, opt)
+	if err != nil || r.Status() != "적용 대기" || strings.Join(calls, ",") != "claude,codex,codex,antigravity" || read("claude.patch") != patch {
+		t.Fatal(err, calls)
+	}
+	unchanged(t, root)
+}

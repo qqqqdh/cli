@@ -788,6 +788,34 @@ func TestIdleAndReplacedServers(t *testing.T) {
 	}
 }
 
+// A negative search limit counts back from the end, like JS slice(0, limit).
+func TestSearchLimits(t *testing.T) {
+	t.Parallel()
+	m := manager(t, Options{CacheDir: t.TempDir()})
+	m.Register("s", stdio(t))
+	if err := m.Ensure(short(t), "s"); err != nil {
+		t.Fatal(err)
+	}
+	all := m.Search("e", "", 1000)
+	if len(all) < 2 {
+		t.Fatalf("검색 결과가 너무 적습니다: %v", shown(all))
+	}
+	n := len(all)
+	for _, c := range []struct{ limit, want int }{
+		{-1, n - 1}, {-(n - 1), 1}, {-n, 0}, {-n - 5, 0}, {0, 0}, {1, 1}, {n + 5, n},
+	} {
+		got := m.Search("e", "", c.limit)
+		if len(got) != c.want || fmt.Sprint(shown(got)) != fmt.Sprint(shown(all[:c.want])) {
+			t.Errorf("limit %d: %v", c.limit, shown(got))
+		}
+	}
+	for _, limit := range []int{-1, -100, 0, 5} {
+		if got := m.Search("없는도구", "", limit); len(got) != 0 {
+			t.Errorf("limit %d: %v", limit, shown(got))
+		}
+	}
+}
+
 // QA-02: a server built with the official JavaScript SDK sees a secret of the user only
 // when its own settings list it.
 func TestSecretsStayOut(t *testing.T) {

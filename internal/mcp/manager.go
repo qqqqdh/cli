@@ -544,8 +544,13 @@ func (m *Manager) Search(query, server string, limit int) []Found {
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b scored) int { return b.score - a.score })
+	// Like JS slice(0, limit): a negative limit counts back from the end.
+	end := min(limit, len(hits))
+	if limit < 0 {
+		end = max(0, len(hits)+limit)
+	}
 	var out []Found
-	for _, h := range hits[:min(limit, len(hits))] {
+	for _, h := range hits[:end] {
 		out = append(out, h.Found)
 	}
 	return out

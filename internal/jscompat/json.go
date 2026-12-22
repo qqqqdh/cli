@@ -137,6 +137,10 @@ func (p *parser) value() *Value {
 }
 
 func unquote(raw string) string {
+	// Parsed and generated strings are valid UTF-8. Avoid retaining the entire JSON document.
+	if !strings.Contains(raw, "\\") {
+		return strings.Clone(raw[1 : len(raw)-1])
+	}
 	var s string
 	_ = json.Unmarshal([]byte(raw), &s)
 	return s

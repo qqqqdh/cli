@@ -88,7 +88,7 @@ func KeepDiagnostics(summary, source string, limit int) string {
 			continue
 		}
 		u := toUnits(line)
-		start := max(0, len(toUnits(line[:m[0]]))-limit/4)
+		start := max(0, jscompat.Len(line[:m[0]])-limit/4)
 		last = jscompat.Trim(u.slice(start, start+limit).String())
 		if first == "" {
 			first = last

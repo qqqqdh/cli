@@ -505,7 +505,8 @@ func TestSkillsMatch(t *testing.T) {
 	write(filepath.Join(string(b.home), ".claude", "skills", "묶음", "deep"), "\uFEFF---\r\ndescription: |\r\n  a\r\n  b\r\n---\r\n본문")
 	write(filepath.Join(b.cwd, ".claude", "skills", "local"), "머리말 없음")
 	external := []string{"~/.claude/skills", "~/.codex/skills"}
-	repo, err := filepath.Abs("../..")
+	// Node resolves the module's junction before deriving BUNDLED_SKILLS.
+	repo, err := jscompat.Realpath("../..")
 	must(t, err)
 	queries := []string{"commit", "커밋 review", "코드 리뷰해줘 커밋해줘", "debug this", "/", "Deep"}
 	texts := []string{"---\na: \"x\"\nb: 'y\"\nc:\n---\n", "---\r\nk: v\r\n---", "없음", "---\nx: >\n---\nz", "---\nk:  \u00a0v\u0085\n---\n"}

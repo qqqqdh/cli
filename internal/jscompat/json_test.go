@@ -2,6 +2,25 @@ package jscompat
 
 import "testing"
 
+func TestStringDecoding(t *testing.T) {
+	v, err := Parse([]byte(`{"한글":"😀","empty":"","\u0061":"a\n\\b","bad":"\ud83d"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"한글": "😀", "empty": "", "a": "a\n\\b", "bad": "\uFFFD"} {
+		if s := v.Get(key); s.Kind() != String || s.Text() != want {
+			t.Errorf("%q: got %q, want %q", key, s.Text(), want)
+		}
+	}
+}
+
+func BenchmarkPlainText(b *testing.B) {
+	v := NewString("assistant")
+	for b.Loop() {
+		v.Text()
+	}
+}
+
 func TestJSONKeepsWhatItDoesNotKnow(t *testing.T) {
 	const in = `{"z":1.50,"2":[],"a":{"b":"\ud83d","c":"<&>\/","d":null},"n":[1e3,true,{}],"z2":"\u2028"}`
 	v, err := Parse([]byte(" " + in + "\n"))

@@ -179,21 +179,25 @@ func notes(history []Message, prior *Checkpoint, end, limit int) string {
 		}
 		out = append(out, line)
 	}
-	return previous + Excerpt(strings.Join(out, "\n\n"), limit-len(toUnits(previous)))
+	return previous + Excerpt(strings.Join(out, "\n\n"), limit-jscompat.Len(previous))
 }
 
 // UniqueResults replaces a repeated long result with a reference to the first one.
 func UniqueResults(messages []Message) []Message {
 	seen, out := map[string]int{}, slices.Clone(messages)
 	for i, m := range messages {
+		if role(m) != "tool" {
+			continue
+		}
 		content := m.Get("content").Text()
-		if role(m) != "tool" || jscompat.Len(content) < 512 {
+		if jscompat.Len(content) < 512 {
 			continue
 		}
 		name := m.Get("tool_name").Text()
-		first, ok := seen[name+"\x00"+content]
+		key := name + "\x00" + content
+		first, ok := seen[key]
 		if !ok {
-			seen[name+"\x00"+content] = i
+			seen[key] = i
 			continue
 		}
 		out[i] = with(m, "content", fmt.Sprintf("[Identical to %s result %d messages earlier]", name, i-first))
@@ -206,9 +210,12 @@ var diagnostic = regexp.MustCompile(`error|denied|failed|오류|실패`)
 // CompactTools shortens successful results from before the current request (/economy).
 func CompactTools(messages []Message, limit int) []Message {
 	current, out := lastUser(messages), slices.Clone(messages)
-	for i, m := range messages {
+	for i, m := range messages[:max(0, current)] {
+		if role(m) != "tool" {
+			continue
+		}
 		content := m.Get("content").Text()
-		if i >= current || role(m) != "tool" || jscompat.Len(content) <= limit || diagnostic.MatchString(jscompat.LowerASCII(content)) {
+		if jscompat.Len(content) <= limit || diagnostic.MatchString(jscompat.LowerASCII(content)) {
 			continue
 		}
 		u, n := toUnits(content), limit/2
@@ -279,8 +286,11 @@ func (c *Conversation) SummarizeTool(ctx context.Context, name, text string, thr
 func (c *Conversation) summarizeResults(ctx context.Context, start, end int) error {
 	for i := start; i < end; i++ {
 		m := c.Messages[i]
+		if role(m) != "tool" || m.Get("toolSummary").Truthy() {
+			continue
+		}
 		content := m.Get("content").Text()
-		if role(m) != "tool" || m.Get("toolSummary").Truthy() || jscompat.Len(content) <= c.Threshold {
+		if jscompat.Len(content) <= c.Threshold {
 			continue
 		}
 		s, err := c.SummarizeTool(ctx, m.Get("tool_name").Text(), content, c.Threshold)
@@ -354,7 +364,7 @@ func (c *Conversation) Compact(ctx context.Context, tools []*jscompat.Value, foc
 		return nil, nil
 	}
 	text := notes(c.Messages, prior, end, max(128, min(c.NumCtx, 16000)))
-	limit := min(512, max(16, len(toUnits(text))/9))
+	limit := min(512, max(16, jscompat.Len(text)/9))
 	instruction := "Summarize the coding conversation for continuity. Retain goals, decisions, constraints, paths, errors, finished and pending work."
 	if focus != "" {
 		instruction += " Focus on: " + Excerpt(focus, 300)

@@ -11,10 +11,21 @@ import (
 
 var errFull = errors.New("디스크 공간 부족")
 
-// faulty fails the chosen steps of a write; a failing write still writes the first few bytes.
+// faulty fails the chosen steps of a write once, or every time when stuck; a failing write
+// still writes the first few bytes. closed runs after the file is really closed.
 type faulty struct {
 	*os.File
 	write, truncate, close error
+	stuck                  bool
+	closed                 func()
+}
+
+func (f *faulty) fail(err *error) error {
+	e := *err
+	if !f.stuck {
+		*err = nil
+	}
+	return e
 }
 
 func (f *faulty) WriteString(s string) (int, error) {
@@ -22,20 +33,23 @@ func (f *faulty) WriteString(s string) (int, error) {
 		return f.File.WriteString(s)
 	}
 	n, _ := f.File.WriteString(s[:min(len(s), 3)])
-	return n, f.write
+	return n, f.fail(&f.write)
 }
 
 func (f *faulty) Truncate(n int64) error {
 	if f.truncate != nil {
-		return f.truncate
+		return f.fail(&f.truncate)
 	}
 	return f.File.Truncate(n)
 }
 
 func (f *faulty) Close() error {
 	err := f.File.Close()
+	if f.closed != nil {
+		f.closed()
+	}
 	if f.close != nil {
-		return f.close
+		return f.fail(&f.close)
 	}
 	return err
 }
@@ -110,11 +124,49 @@ func TestFailedRestoreIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := plan(t, dir, "a.txt", "새 내용")
-	inject(t, faulty{write: os.ErrPermission}, faulty{write: errFull})
+	inject(t, faulty{write: os.ErrPermission, stuck: true})
 	_, err := p.Run(t.Context())
 	var te *Error
 	if !errors.As(err, &te) || te.Code != "EPERM" || !strings.Contains(te.Message, "일부만 바뀌었을 수 있습니다") {
 		t.Errorf("오류 %v", err)
+	}
+}
+
+// After a failed close the path is only written back while it holds what the edit wrote,
+// so a file that replaced it or was changed meanwhile is kept, with a warning.
+func TestFailedCloseKeepsOthers(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(a string) error
+	}{
+		{"교체", func(a string) error {
+			if err := os.Rename(a, a+".old"); err != nil {
+				return err
+			}
+			return os.WriteFile(a, []byte("other"), 0o600)
+		}},
+		{"외부 변경", func(a string) error { return os.WriteFile(a, []byte("other"), 0o600) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a := filepath.Join(dir, "a.txt")
+			if err := os.WriteFile(a, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p := plan(t, dir, "a.txt", "새 내용")
+			inject(t, faulty{close: errFull, closed: func() {
+				if err := c.change(a); err != nil {
+					t.Fatal(err)
+				}
+			}})
+			_, err := p.Run(t.Context())
+			if !errors.Is(err, errFull) || !strings.Contains(err.Error(), "되돌리지") {
+				t.Errorf("오류 %v", err)
+			}
+			if got := content(t, a); got != "other" {
+				t.Errorf("내용 %q", got)
+			}
+		})
 	}
 }
 

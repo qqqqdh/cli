@@ -157,11 +157,25 @@ func apply(ctx context.Context, cwd, p string, t permission.Target, e *Edit) err
 	if text != *e.Before {
 		return errChanged
 	}
-	if err := overwrite(writable(f), t.Path(), e.After); err != nil {
-		return restore(t, *e.Before, err)
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	w := writable(f)
+	if err := overwrite(w, t.Path(), e.After); err != nil {
+		// The handle still points at the file that was checked, whatever the path holds now.
+		if overwrite(w, t.Path(), *e.Before) != nil || w.Close() != nil {
+			return noted(err, unrestored)
+		}
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return restore(t, info, *e.Before, e.After, convert(err, "close", t.Path()))
 	}
 	return nil
 }
+
+const unrestored = "원래 내용을 되돌리지 못해 파일이 일부만 바뀌었을 수 있습니다"
 
 // file is what edits write through; tests replace writable to make writes fail.
 type file interface {
@@ -173,40 +187,39 @@ type file interface {
 
 var writable = func(f *os.File) file { return f }
 
-// overwrite replaces the whole content of w with text and closes it.
+// overwrite replaces the whole content of w with text.
 func overwrite(w file, path, text string) error {
-	err := func() error {
-		if _, err := w.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		if _, err := w.WriteString(text); err != nil {
-			return convert(err, "write", path)
-		}
-		if err := w.Truncate(int64(len(text))); err != nil {
-			return convert(err, "ftruncate", path)
-		}
-		return nil
-	}()
-	if err != nil {
-		w.Close()
+	if _, err := w.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if err := w.Close(); err != nil {
-		return convert(err, "close", path)
+	if _, err := w.WriteString(text); err != nil {
+		return convert(err, "write", path)
+	}
+	if err := w.Truncate(int64(len(text))); err != nil {
+		return convert(err, "ftruncate", path)
 	}
 	return nil
 }
 
-// restore puts the approved original back after a failed write, so a failed edit leaves
-// the file as the preview showed it. The error says so when that did not work either.
-func restore(t permission.Target, before string, cause error) error {
-	f, _, err := openText(t, os.O_RDWR)
-	if err == nil {
-		defer f.Close()
-		err = overwrite(writable(f), t.Path(), before)
-	}
+// restore puts the approved original back after a failed close, when the handle is gone.
+// The path is only written again if it still is the file that was edited and holds exactly
+// what the edit wrote; anything else may be someone else's and is left with a warning.
+func restore(t permission.Target, was os.FileInfo, before, after string, cause error) error {
+	f, size, err := openText(t, os.O_RDWR)
 	if err != nil {
-		return noted(cause, "원래 내용을 되돌리지 못해 파일이 일부만 바뀌었을 수 있습니다")
+		return noted(cause, unrestored)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(was, info) {
+		return noted(cause, unrestored)
+	}
+	if text, err := readAll(f, size); err != nil || text != after {
+		return noted(cause, unrestored)
+	}
+	w := writable(f)
+	if overwrite(w, t.Path(), before) != nil || w.Close() != nil {
+		return noted(cause, unrestored)
 	}
 	return cause
 }

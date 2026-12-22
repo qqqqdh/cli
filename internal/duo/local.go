@@ -271,11 +271,17 @@ func (w *workspace) write(ctx context.Context, p, content *jscompat.Value) (chan
 	if err == nil && exists {
 		err = atomicfile.Retry(func() error { return w.root.Rename(target, name) })
 	}
-	if err != nil {
-		_ = w.root.Remove(target)
-		return false, err
+	if err == nil {
+		return true, nil
 	}
-	return true, nil
+	// After Close someone else may own the new path, so only the private temporary file is removed.
+	if !exists {
+		return false, fmt.Errorf("%w (새 파일이 일부만 쓰인 채 남아 있을 수 있습니다: %s)", err, p.Text())
+	}
+	if rm := w.root.Remove(target); rm != nil && !errors.Is(rm, fs.ErrNotExist) {
+		return false, fmt.Errorf("%w (임시 파일이 남아 있을 수 있습니다: %s)", err, filepath.ToSlash(target))
+	}
+	return false, err
 }
 
 func localTurn(ctx context.Context, cfg *jscompat.Value, t Task) (report string, written []string, err error) {

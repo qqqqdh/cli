@@ -1,0 +1,49 @@
+{
+  "provider": "ollama",
+  "providerModels": {},
+  "providerEfforts": {},
+  "model": "llama3.1:8b",
+  "ollamaHost": "http://127.0.0.1:11434",
+  "numCtx": 16384,
+  "temperature": 0.2,
+  "keepAlive": "30m",
+  "maxTurns": 30,
+  "maxToolResultChars": 12000,
+  "directToolLimit": 20,
+  "maxDirectTools": 30,
+  "permissionMode": "ask",
+  "ponytail": "off",
+  "fast": false,
+  "fastNumCtx": 8192,
+  "fastToolResultChars": 3000,
+  "warmup": true,
+  "mcpIdleMinutes": 10,
+  "skillsInPrompt": "names",
+  "externalSkillDirs": [
+    "~/.claude/skills",
+    "~/.codex/skills",
+    "~/.gemini/skills",
+    "~/.agents/skills"
+  ],
+  "mcpServers": {
+    "duo": {
+      "builtin": "duo"
+    },
+    "code-nav": {
+      "builtin": "code-nav"
+    },
+    "rea": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "rea-agents",
+        "mcp"
+      ],
+      "env": {
+        "REA_MCP_OUTPUT_SCHEMA_PROFILE": "off"
+      },
+      "mode": "auto",
+      "pinnedTools": []
+    }
+  }
+}

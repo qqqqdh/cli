@@ -1,5 +1,4 @@
 import {EditSession} from './editSession.js';
-import {permit,restrictTool} from './guard.js';
 import {trusted} from './trust.js';
 import {compactTools,savings} from './economy.js';
 import {uniqueResults} from './routing.js';
@@ -14,7 +13,9 @@ import { parseToolCall, toolInputError } from './toolCalls.js';
 import { skillTools, parseFrontmatter } from './skills.js';
 import { imageTool, describeImages, readImageBase64, noVisionModelMessage } from './images.js';
 import { terminalEvents, editPreview } from './agentOutput.js';
-import {approvalKey,safePath} from './permissions.js';
+import {safePath} from './permissions.js';
+import {core} from './core.js';
+import {randomUUID} from 'node:crypto';
 import { CONFIG_DIR } from './config.js';
 import { contextMessages, estimatedTokens, excerpt, historyBoundary, historyNotes, keepDiagnostics, validCheckpoint } from './context.js';
 import { serverMeta } from './mcpConfig.js';
@@ -44,6 +45,12 @@ export const USER_MEMORY = path.join(CONFIG_DIR, 'AGENTS.md');
 // Ollama's prompt cache), changes are announced in the next user message.
 const LIVE_SECTIONS = ['skills', 'notes', 'ponytail'];
 
+/** What the user allowed for this session, for display. The core keeps the list that counts. */
+class Approvals extends Set {
+  constructor(forget) { super(); this.forget = forget; }
+  clear() { super.clear(); this.forget?.(); }
+}
+
 export class Agent {
   /**
    * @param {object} o
@@ -62,7 +69,8 @@ export class Agent {
     this.mcpServers = mcpServers;
     this.ui = ui ?? { confirm: async () => ({ allow: false, reason: 'non-interactive mode' }) };
     this.cwd = cwd;
-    this.alwaysAllow = new Set();
+    this.session = randomUUID();
+    this.alwaysAllow = new Approvals(() => core().reset(this.session));
     this.capabilities = null;
     this.visionAvailable = false;
     this.stats = { input: 0, output: 0, turns: 0, lastPrompt: null };
@@ -627,89 +635,82 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const h = handlers.get(name);
     if (!h) return { isError: true, text: `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}` };
 
-    const category=h.kind==='mcp'||name.startsWith('mcp_')?'mcp':name==='run_shell'?'shell':h.tool.edits?'write':'read';
-    try{
-      if(this.config.restricted){
-        if(h.kind==='mcp')throw Error('제한 모드에서 MCP 차단');
-        restrictTool(this.cwd,name,args);
-      }
-      permit(this.config.provider??'ollama',category);}
-    catch(e){return {isError:true,text:'ERROR: '+e.message};}
-    // Decide what we're really about to run (router calls are judged by their target tool).
-    let label = name, preview, readOnly, edits = false;
+    // What is really about to run: router calls are judged by their target tool.
+    let label = name, preview;
     if (h.kind === 'mcp') {
       preview = JSON.stringify(args);
-      readOnly = false;
     } else if (h.tool.name === 'mcp_call_tool') {
       const target = this.mcp.resolve(args.name);
       label = target ? `${target.server}/${target.tool.name}` : String(args.name);
       preview = JSON.stringify(args.arguments ?? {});
-      readOnly = false;
     } else {
       preview = h.tool.preview?.(args) ?? JSON.stringify(args);
-      readOnly = !!h.tool.readOnly;
-      edits = !!h.tool.edits;
     }
+    const inCore = h.kind !== 'mcp' && builtinTools.includes(h.tool);
+    const edits = h.kind !== 'mcp' && !!h.tool.edits;
+
+    // The core judges the call and, for edits, computes the change before anything is shown.
+    const failed = (e, text = e.message) => {
+      this.emit({ type: 'tool:error', text });
+      return { isError: true, text: `ERROR: ${text}` };
+    };
+    let plan;
+    try {
+      const request = { cwd: this.cwd, fast: this.fast, session: this.session, provider: this.config.provider, mode: this.config.permissionMode, restricted: !!this.config.restricted };
+      plan = inCore ? await core().plan(name, args, request) : await core().plan('external', {
+        name, label, preview, mcp: h.kind === 'mcp', readOnly: h.kind !== 'mcp' && !!h.tool.readOnly, edits, arguments: args,
+      }, request);
+    } catch (e) { return failed(e); }
+    if (plan.stage === 'policy') return { isError: true, text: 'ERROR: ' + plan.reason };
 
     const compact=this.interactiveStats && !this.config.verboseTools;
     const title = { type: 'tool:preview', label, preview };
     if(!compact)this.emit(title);
 
-    // File edits: compute the change first so the user can see the diff.
-    let diff = null, editPlan;
+    let diff = null;
     if (edits) {
-      try {
-        editPlan = await h.tool.plan(args, { cwd: this.cwd });
-        diff = editPreview(editPlan);
-        diff.created = editPlan.before === null;
-      } catch (e) {
-        this.emit({ type: 'error', text: oneLine(e.message, 200) });
-        return { isError: true, text: `ERROR: ${e.message}` };
+      if (plan.decision === 'deny') {
+        this.emit({ type: 'error', text: oneLine(plan.reason, 200) });
+        return { isError: true, text: `ERROR: ${plan.reason}` };
       }
+      diff = editPreview(plan.edit);
+      diff.created = plan.edit.before === null;
     }
 
-    const mode = this.config.permissionMode;
-    const key=approvalKey(this.cwd,this.config.provider,label,args);
-    const auto = readOnly || mode === 'auto' || (mode === 'acceptEdits' && edits) || this.alwaysAllow.has(key);
-    if (!auto) {
+    const auto = plan.decision !== 'ask';
+    const busy = () => this.emit({ type: 'busy', text: `${label} 실행 중` });
+    const confirm = async ({ key }) => {
       const detail = diff ? diff.lines.map((l) => `    ${l}`) : [];
       if(compact&&!edits)this.emit(title);
       const answer = await this.ui.confirm({ label, preview: edits ? args.path : preview, detail, edits, diff });
       if (answer.allow && answer.always) this.alwaysAllow.add(key);
-      if (!answer.allow) {
-        this.emit({ type: 'denied', reason: answer.reason });
-        return { isError: true, text: `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.` };
-      }
-    }
-
-    this.emit({ type: 'busy', text: `${label} 실행 중` });
+      if (answer.allow) busy();
+      return answer;
+    };
+    if (auto) busy();
     try {
-      const ctx = {
-        cwd: this.cwd,
-        signal,
-        fast: this.fast,
-        beforeWrite: (p, before) => {
-          if (editPlan && before !== editPlan.before) throw new Error('미리보기 이후 파일이 변경되었습니다. 다시 읽고 변경 내용을 확인하세요.');
-        },
-      };
-      const output = h.kind === 'mcp'
+      if (plan.decision === 'deny') throw Object.assign(Error(plan.reason), { code: plan.code });
+      let output = await core().finish(plan, { signal, confirm });
+      if (!inCore) output = h.kind === 'mcp'
         ? await this.mcp.call(h.server, h.tool.name, args, signal)
-        : await h.tool.run(args, ctx);
-      if (editPlan && !output?.isError) this.undoStack.at(-1)?.push({
-        path: editPlan.path, before: editPlan.before, after: editPlan.after,
-      });
+        : await h.tool.run(args, { cwd: this.cwd, signal, fast: this.fast });
+      if (plan.edit) this.undoStack.at(-1)?.push({ path: plan.edit.path, before: plan.edit.before, after: plan.edit.after });
       const result = typeof output === 'string' ? { text: output } : output;
       this.emit({ type: 'idle' });
       this.emit({ type: 'tool:done', label, preview, compact, auto, diff, path: args?.path, result });
       return result;
     } catch (e) {
+      if (e.code === 'DENIED') {
+        const reason = e.data?.reason || undefined;
+        this.emit({ type: 'denied', reason });
+        return { isError: true, text: `The user denied this tool call.${reason ? ` Their instruction: ${reason}` : ''} Do not retry it unchanged.` };
+      }
       this.emit({ type: 'idle' });
       let msg = e.name === 'AbortError' ? 'Interrupted by user' : e.message;
       if (name === 'read_file' && ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(e.code)) {
         msg += ' Use list_dir({"path":"."}) to locate the file before retrying read_file.';
       }
-      this.emit({ type: 'tool:error', text: msg });
-      return { isError: true, text: `ERROR: ${msg}` };
+      return failed(e, msg);
     }
   }
 

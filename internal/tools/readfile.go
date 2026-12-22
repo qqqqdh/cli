@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -51,7 +51,11 @@ func ParseRead(raw json.RawMessage) (ReadArgs, error) {
 
 // CheckRead validates everything that can be rejected before the file is read.
 func CheckRead(cwd string, a ReadArgs) error {
-	f, _, err := openText(cwd, *a.Path)
+	t, err := locate(cwd, *a.Path)
+	if err != nil {
+		return err
+	}
+	f, _, err := openText(t, os.O_RDONLY)
 	if err != nil {
 		return err
 	}
@@ -60,18 +64,34 @@ func CheckRead(cwd string, a ReadArgs) error {
 
 // ReadFile returns the numbered lines the 2.0.22 read_file tool returns.
 func ReadFile(ctx context.Context, cwd string, a ReadArgs, fast bool) (string, error) {
-	f, size, err := openText(cwd, *a.Path)
+	t, err := locate(cwd, *a.Path)
+	if err != nil {
+		return "", err
+	}
+	text, err := readText(t)
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return number(text, a, fast), nil
+}
+
+func readText(t permission.Target) (string, error) {
+	f, size, err := openText(t, os.O_RDONLY)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
+	return readAll(f, size)
+}
+
+func readAll(f *os.File, size int64) (string, error) {
 	buf := make([]byte, size+1)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return "", convert(err, "read", "")
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
 	}
 	if int64(n) != size || bytes.IndexByte(buf[:n], 0) >= 0 {
 		return "", errors.New("바이너리 또는 변경 중인 파일")
@@ -79,15 +99,29 @@ func ReadFile(ctx context.Context, cwd string, a ReadArgs, fast bool) (string, e
 	if !utf8.Valid(buf[:n]) {
 		return "", &Error{"ERR_ENCODING_INVALID_ENCODED_DATA", "The encoded data was not valid for encoding utf-8"}
 	}
-	return number(string(buf[:n]), a, fast), nil
+	return string(buf[:n]), nil
+}
+
+// linesOf matches JS split(/\r?\n/), including the final empty line.
+func linesOf(text string) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		rest := text
+		for i := 0; ; i++ {
+			line, tail, found := strings.Cut(rest, "\n")
+			if !found {
+				yield(i, line)
+				return
+			}
+			if !yield(i, strings.TrimSuffix(line, "\r")) {
+				return
+			}
+			rest = tail
+		}
+	}
 }
 
 func number(text string, a ReadArgs, fast bool) string {
-	lines := strings.Split(text, "\n")
-	for i := range len(lines) - 1 { // a CR only belongs to a break when LF follows
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
-	}
-	total := float64(len(lines))
+	total := float64(strings.Count(text, "\n") + 1)
 	start, limit := 1.0, 2000.0
 	if fast {
 		limit = 250
@@ -101,14 +135,20 @@ func number(text string, a ReadArgs, fast bool) string {
 	end := math.Min(total, start-1+limit)
 	from, to := slice(start-1, total), slice(end, total)
 	var b strings.Builder
-	for i := from; i < to; i++ {
+	for i, line := range linesOf(text) {
+		if i >= to {
+			break
+		}
+		if i < from {
+			continue
+		}
 		if i > from {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "%5s\t%s", strconv.FormatInt(int64(i+1), 10), lines[i])
+		fmt.Fprintf(&b, "%5d\t%s", i+1, line)
 	}
 	if end < total {
-		fmt.Fprintf(&b, "\n… (%d lines total; use offset to read more)", len(lines))
+		fmt.Fprintf(&b, "\n… (%d lines total; use offset to read more)", int(total))
 	}
 	return b.String()
 }
@@ -121,18 +161,22 @@ func slice(i, n float64) int {
 	return int(math.Min(i, n))
 }
 
-func openText(cwd, p string) (*os.File, int64, error) {
+func locate(cwd, p string) (permission.Target, error) {
 	t, err := permission.SafePath(cwd, p)
 	if err != nil {
-		return nil, 0, convert(err, "lstat", "")
+		return t, convert(err, "lstat", "")
 	}
+	return t, nil
+}
+
+func openText(t permission.Target, flag int) (*os.File, int64, error) {
 	root, err := os.OpenRoot(t.Base)
 	if err != nil {
 		return nil, 0, convert(err, "open", t.Base)
 	}
 	defer root.Close()
 	// Never block on a pipe that replaced the checked file.
-	f, err := root.OpenFile(t.Rel, os.O_RDONLY|nonblock, 0)
+	f, err := root.OpenFile(t.Rel, flag|nonblock, 0)
 	if err != nil {
 		return nil, 0, convert(err, "open", t.Path())
 	}
@@ -164,6 +208,7 @@ func convert(err error, op, path string) error {
 		code, text string
 	}{
 		{fs.ErrNotExist, "ENOENT", "no such file or directory"},
+		{fs.ErrExist, "EEXIST", "file already exists"},
 		{syscall.ENOTDIR, "ENOTDIR", "not a directory"},
 		{syscall.EISDIR, "EISDIR", "illegal operation on a directory"},
 		{fs.ErrPermission, "EPERM", "operation not permitted"},

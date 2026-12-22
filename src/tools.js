@@ -1,14 +1,26 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import {shell,readText} from './bounded.js';
-import {safePath} from './permissions.js';
 import {core} from './core.js';
 import { serverMeta } from './mcpConfig.js';
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__', '.next']);
-
-const resolvePath = (ctx, p) => safePath(ctx.cwd, p ?? '.');
-const readIfExists = (p) => readText(p).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+// The Go core decides, previews and runs these. The methods below are for callers that
+// already hold permission; the agent goes through core().plan with its own mode.
+const own=ctx=>({cwd:ctx.cwd,fast:ctx.fast,mode:'auto'});
+const start=async(name,a,ctx)=>{
+  const plan=await core().plan(name,a,own(ctx));
+  if(plan.decision==='deny')throw Object.assign(Error(plan.reason),plan.code?{code:plan.code}:{});
+  return plan;
+};
+const runs=name=>({
+  run:async(a,ctx)=>{const r=await core().finish(await start(name,a,ctx),ctx);return 'isError' in r?r:r.text;},
+});
+const edits=name=>({
+  edits:true,
+  plan:async(a,ctx)=>(await start(name,a,ctx)).edit,
+  async run(a,ctx){
+    const plan=await start(name,a,ctx);
+    ctx.beforeWrite?.(plan.edit.path,plan.edit.before);
+    return (await core().finish(plan,ctx)).text;
+  },
+});
 
 /**
  * Built-in tools. `readOnly` tools run without asking for permission.
@@ -30,7 +42,7 @@ export const builtinTools = [
     },
     readOnly: true,
     preview: (a) => a.path,
-    run: (a, ctx) => core().call('read_file', a, ctx),
+    ...runs('read_file'),
   },
   {
     name: 'write_file',
@@ -44,19 +56,8 @@ export const builtinTools = [
       },
       required: ['path', 'content'],
     },
-    edits: true,
     preview: (a) => `${a.path} (${String(a.content ?? '').length} chars)`,
-    async plan(a, ctx) {
-      const p = resolvePath(ctx, a.path);
-      return { path: p, before: await readIfExists(p), after: a.content ?? '' };
-    },
-    async run(a, ctx) {
-      const { path: p, before, after } = await this.plan(a, ctx);
-      ctx.beforeWrite?.(p, before);
-      await fs.mkdir(path.dirname(p), { recursive: true });
-      await fs.writeFile(p, after);
-      return before === null ? `Created ${p}` : `Wrote ${p}`;
-    },
+    ...edits('write_file'),
   },
   {
     name: 'edit_file',
@@ -72,35 +73,8 @@ export const builtinTools = [
       },
       required: ['path', 'old_string', 'new_string'],
     },
-    edits: true,
     preview: (a) => a.path,
-    async plan(a, ctx) {
-      const p = resolvePath(ctx, a.path);
-      const text = await readText(p);
-      if (!a.old_string) throw Error('old_string must not be empty');
-      // Normalize multiline searches only when the file has a consistent convention.
-      const first=text.match(/\r\n|\n/)?.[0];
-      const uniform=first && !(first==='\n'?text.includes('\r\n'):/(?<!\r)\n/.test(text));
-      const adapt=(s,eol)=>eol?s.replace(/\r?\n/g,eol):s;
-      const search=uniform?adapt(a.old_string,first):a.old_string;
-      const parts=text.split(search);
-      const count = parts.length - 1;
-      if (count === 0) throw new Error('old_string not found in file');
-      if (count > 1 && !a.replace_all) throw new Error(`old_string matches ${count} times; add context or set replace_all`);
-      const after=uniform || !first ? parts.join(adapt(a.new_string,first)) :
-        parts.map((piece,i)=>{
-          if(!i)return piece;
-          const local=search.match(/\r\n|\n/)?.[0] ?? piece.match(/\r\n|\n/)?.[0] ?? first;
-          return adapt(a.new_string,local)+piece;
-        }).join('');
-      return { path: p, before: text, after, count };
-    },
-    async run(a, ctx) {
-      const { path: p, before, after, count } = await this.plan(a, ctx);
-      ctx.beforeWrite?.(p, before);
-      await fs.writeFile(p, after);
-      return `Edited ${p} (${a.replace_all ? count : 1} replacement${count > 1 && a.replace_all ? 's' : ''})`;
-    },
+    ...edits('edit_file'),
   },
   {
     name: 'list_dir',
@@ -112,10 +86,7 @@ export const builtinTools = [
     },
     readOnly: true,
     preview: (a) => a.path ?? '.',
-    async run(a, ctx) {
-      const entries = await fs.readdir(resolvePath(ctx, a.path), { withFileTypes: true });
-      return entries.map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).sort().join('\n') || '(empty)';
-    },
+    ...runs('list_dir'),
   },
   {
     name: 'glob',
@@ -131,19 +102,7 @@ export const builtinTools = [
     },
     readOnly: true,
     preview: (a) => a.pattern,
-    async run(a, ctx) {
-      if(path.isAbsolute(a.pattern)||a.pattern.includes('..')||a.pattern.includes(':'))throw Error('작업 폴더 내부 패턴만 허용');
-      const out = [];
-      for await (const f of fs.glob(a.pattern, {
-        cwd: resolvePath(ctx, a.path),
-        exclude: (f) => SKIP_DIRS.has(path.basename(f)),
-      })) {
-        try{safePath(resolvePath(ctx,a.path),f);}catch{continue;}
-        out.push(f.replaceAll('\\', '/'));
-        if (out.length >= 300) break;
-      }
-      return out.join('\n') || 'No files matched';
-    },
+    ...runs('glob'),
   },
   {
     name: 'grep',
@@ -160,27 +119,7 @@ export const builtinTools = [
     },
     readOnly: true,
     preview: (a) => `/${a.pattern}/ in ${a.path ?? '.'}`,
-    async run(a, ctx) {
-      const re = new RegExp(a.pattern, a.ignore_case ? 'i' : '');
-      const root = resolvePath(ctx, a.path);
-      const hits = [];
-      const visit = async (p) => {
-        if (hits.length >= 200) return;
-        try{safePath(ctx.cwd,p);}catch{return;}
-        const st = await fs.lstat(p);
-        if (st.isDirectory()) {
-          for (const e of await fs.readdir(p)) if (!SKIP_DIRS.has(e)) await visit(path.join(p, e));
-        } else if (st.size < 2_000_000) {
-          const text = await readText(p);
-          if (text.includes('\0')) return; // binary
-          text.split(/\r?\n/).forEach((line, i) => {
-            if (hits.length < 200 && re.test(line)) hits.push(`${path.relative(ctx.cwd, p)}:${i + 1}: ${line.slice(0, 300)}`);
-          });
-        }
-      };
-      await visit(root);
-      return hits.join('\n') || 'No matches';
-    },
+    ...runs('grep'),
   },
   {
     name: 'run_shell',
@@ -197,12 +136,7 @@ export const builtinTools = [
       required: ['command'],
     },
     preview: (a) => a.command,
-    run(a, ctx) {
-      const [cmd, args] = process.platform === 'win32'
-        ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${a.command}`]]
-        : ['bash', ['-lc', a.command]];
-      return shell(cmd,args,ctx,a.timeout_ms);
-    },
+    ...runs('run_shell'),
   },
 ];
 

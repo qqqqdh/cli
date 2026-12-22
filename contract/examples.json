@@ -52,5 +52,24 @@
   ] },
   { "name": "모르는 호출", "steps": [
     { "send": { "id": 2, "method": "agent.run", "params": {} }, "invalid": true, "expect": [{ "id": 2, "error": { "code": -32601 } }] }
+  ] },
+  { "name": "편집 계획은 바뀔 내용을 보여 주고 거절되면 쓰지 않음", "steps": [
+    {"send": {"id": 2, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "write_file", "args": {"path": "new.txt", "content": "x"}}}, "expect": [{"id": 2, "result": {"decision": "ask", "edit": {"before": null, "after": "x"}}}]},
+    {"send": {"id": 3, "method": "tool.run", "params": {"sessionId": "s", "planId": "$plan"}}, "expect": [{"method": "event", "params": {"type": "tool:start"}}, {"id": "core-1", "method": "ui.confirm", "params": {"edits": true}}]},
+    {"send": {"id": "core-1", "result": {"allow": false, "planId": "$plan", "reason": "아니오"}}, "expect": [{"method": "event", "params": {"type": "tool:end", "state": "error"}}, {"id": 3, "error": {"code": -32005}}]},
+    {"send": {"id": 4, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "read_file", "args": {"path": "new.txt"}}}, "expect": [{"id": 4, "result": {"decision": "deny", "stage": "target", "code": "ENOENT", "planId": null}}]}
+  ] },
+  { "name": "제한 모드의 셸은 정책 단계에서 거부", "steps": [
+    {"send": {"id": 2, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "run_shell", "args": {"command": "echo 1"}, "restricted": true, "mode": "auto"}}, "expect": [{"id": 2, "result": {"decision": "deny", "stage": "policy", "planId": null}}]}
+  ] },
+  { "name": "외부 도구: 항상 허용은 같은 세션과 인자에서만, 초기화하면 사라짐", "steps": [
+    {"send": {"id": 2, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "external", "args": {"name": "mcp__s__t", "label": "s/t", "mcp": true, "readOnly": true, "preview": "{}", "arguments": {"q": 1}}}}, "expect": [{"id": 2, "result": {"decision": "ask"}}]},
+    {"send": {"id": 3, "method": "tool.run", "params": {"sessionId": "s", "planId": "$plan"}}, "expect": [{"method": "event", "params": {"type": "tool:start"}}, {"id": "core-1", "method": "ui.confirm"}]},
+    {"send": {"id": "core-1", "result": {"allow": true, "always": true, "planId": "$plan"}}, "expect": [{"method": "event", "params": {"type": "tool:end", "state": "success"}}, {"id": 3, "result": {"text": ""}}]},
+    {"send": {"id": 4, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "external", "args": {"name": "mcp__s__t", "label": "s/t", "mcp": true, "readOnly": true, "preview": "{}", "arguments": {"q": 1}}}}, "expect": [{"id": 4, "result": {"decision": "allow"}}]},
+    {"send": {"id": 5, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "external", "args": {"name": "mcp__s__t", "label": "s/t", "mcp": true, "readOnly": true, "preview": "{}", "arguments": {"q": 2}}}}, "expect": [{"id": 5, "result": {"decision": "ask"}}]},
+    {"send": {"id": 6, "method": "session.reset", "params": {"sessionId": "s"}}, "expect": [{"id": 6, "result": {"plans": 2}}]},
+    {"send": {"id": 7, "method": "tool.run", "params": {"sessionId": "s", "planId": "$plan"}}, "expect": [{"id": 7, "error": {"code": -32003}}]},
+    {"send": {"id": 8, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "external", "args": {"name": "mcp__s__t", "label": "s/t", "mcp": true, "readOnly": true, "preview": "{}", "arguments": {"q": 1}}}}, "expect": [{"id": 8, "result": {"decision": "ask"}}]}
   ] }
 ]

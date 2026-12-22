@@ -18,8 +18,9 @@ if (fs.existsSync(path.join(root, 'src', 'core.js'))) {
   const r = spawnSync(coreFile, ['-version'], { encoding: 'utf8' });
   target.core = { file: coreFile, version: r.stdout?.trim() || null, error: r.error?.message };
 }
-// 아직 JS가 처리하는 검사는 Go 통과로 세지 않습니다.
-const viaCore = new Set(target.core ? ['QA-05', 'QA-10'] : []);
+// 추측하지 않고 lib.mjs가 기록한 코어 호출로 경로를 정합니다. src를 직접 부르는 검사는 'js'입니다.
+// 'go-판정'은 허용 여부만 코어가 정하고 실행은 JS가 맡는 도구(MCP 등)입니다.
+const route = calls => !calls?.length ? 'js' : calls.every(c => c.includes(' external:')) ? 'go-판정' : 'go';
 console.log(`대상 ${target.version} · ${root} · 코어 ${target.core?.version ?? '없음(JS)'}`);
 for (const id of ids) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ollacode-qa-'));
@@ -31,9 +32,10 @@ for (const id of ids) {
   const line = (r.stdout || '').trim().split('\n').reverse().find(l => l.startsWith('{"id"'));
   const parsed = line ? JSON.parse(line) : { id, reproduced: null, evidence: { error: (r.stderr || r.error?.message || '').slice(0, 400) } };
   parsed.ms = Date.now() - started;
-  parsed.path = viaCore.has(id) ? 'go' : 'js';
+  parsed.path = route(parsed.core);
   results.push(parsed);
-  console.log(`${id}  ${parsed.reproduced === true ? '재현됨' : parsed.reproduced === false ? '재현 안 됨' : '실행 오류'}  (${parsed.ms} ms)`);
+  console.log(`${id}  ${parsed.reproduced === true ? '재현됨' : parsed.reproduced === false ? '재현 안 됨' : '실행 오류'}  [${parsed.path}]  (${parsed.ms} ms)`);
+  for (const c of parsed.core ?? []) console.log('  코어 · ' + c);
   console.log('  ' + JSON.stringify(parsed.evidence));
   fs.rmSync(base, { recursive: true, force: true });
 }

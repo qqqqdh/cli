@@ -26,8 +26,12 @@ try{
     c.stdout.on('data',x=>out+=x);c.stderr.on('data',x=>err+=x);c.on('error',no);
     const t=setTimeout(()=>c.kill(),90000);c.on('close',code=>{clearTimeout(t);ok({code,out,err});});c.stdin.on('error',()=>{});c.stdin.end(input);});
   const here=path.join(root,'test','diff');
-  const tool=async kind=>{const b=box(kind,'tools');const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs')],b);
-    assert.equal(r.code,0,kind+' '+r.err.slice(-1500)+r.out.slice(-500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
+  // 시나리오를 조각으로 나눠 동시에 실행하고 원래 순서로 합칩니다.
+  const shards=Math.max(1,Math.min(4,os.availableParallelism()>>1));
+  const part=async(kind,i)=>{const b=box(kind,'tools-'+i);const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs'),String(i),String(shards)],b);
+    assert.equal(r.code,0,kind+' 조각 '+i+' '+r.err.slice(-1500)+r.out.slice(-500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
+  const tool=async kind=>{const parts=await Promise.all(Array.from({length:shards},(_,i)=>part(kind,i)));
+    return Array.from({length:parts.reduce((n,p)=>n+p.length,0)},(_,i)=>parts[i%shards][Math.floor(i/shards)]);};
   const exe=process.platform==='win32'?'.exe':'',fake=path.join(tmp,'fakebin');fs.mkdirSync(fake);
   execFileSync('go',['build','-o',path.join(fake,'codex'+exe),'./test/diff/fakecli'],{cwd:root,stdio:'inherit'});
   for(const n of ['claude','agy'])fs.copyFileSync(path.join(fake,'codex'+exe),path.join(fake,n+exe));
@@ -46,6 +50,8 @@ try{
   js.forEach((r,i)=>{
     // 의도한 차이: 장치 이름은 JS에서 '파일 없음', 코어에서 '특수 파일'로 거부합니다. 둘 다 읽지 않습니다.
     if(r.name==='read · 경로 NUL'&&process.platform==='win32'&&/ENOENT/.test(r.results[0].text)&&go[i].results[0].text==='ERROR: 링크 또는 특수 파일 차단'){safer++;return;}
+    // 의도한 차이: 2.0.22는 이 패턴에서 작업 폴더의 상위 경로('../case')를 내보냅니다. 코어는 폴더 밖을 내보내지 않습니다.
+    if(r.name==='glob {.,x}./*'&&r.results[0].text==='../case'&&go[i].results[0].text==='No files matched'){safer++;return;}
     same(r.name,r,go[i]);
   });
   cliJs.forEach((r,i)=>same('cli · '+r.name,r,cliGo[i]));
@@ -62,5 +68,6 @@ try{
   throw e;
 }finally{
   fs.rmSync(path.join(tmp,'baseline','node_modules'),{force:true,recursive:false});
-  fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5});
+  // 정리 실패가 검사 결과를 가리지 않게 합니다.
+  try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5});}catch(e){console.error('임시 폴더 정리 실패 · '+tmp+' · '+e.code);}
 }

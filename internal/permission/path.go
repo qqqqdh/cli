@@ -71,28 +71,45 @@ func SafePath(cwd, p string) (Target, error) {
 			return Target{}, ErrSensitive
 		}
 		at = filepath.Join(at, part)
-		info, err := os.Lstat(at)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		if err := plain(at, ErrLinked); err != nil {
 			return Target{}, err
-		}
-		if info.IsDir() {
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			return Target{}, ErrLinked
-		}
-		n, err := linkCount(at)
-		if err != nil {
-			return Target{}, err
-		}
-		if n != 1 {
-			return Target{}, ErrLinked
 		}
 	}
 	return t, nil
+}
+
+// Child checks one more name below an already checked directory.
+func (t Target) Child(name string) (Target, error) {
+	if sensitive.MatchString(lowerASCII(name)) {
+		return Target{}, ErrSensitive
+	}
+	c := Target{Base: t.Base, Rel: filepath.Join(t.Rel, name)}
+	return c, plain(c.Path(), ErrLinked)
+}
+
+// plain accepts directories, regular files with one name, and missing entries.
+func plain(at string, blocked error) error {
+	info, err := os.Lstat(at)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		return blocked
+	}
+	n, err := linkCount(at)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return blocked
+	}
+	return nil
 }
 
 // resolve follows path.resolve(cwd, p), including drive-relative Windows paths.

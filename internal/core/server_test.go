@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/qqqqdh/ollacode/internal/config"
 )
 
 type client struct {
@@ -22,6 +24,9 @@ type client struct {
 func dial(t *testing.T, opt Options) *client {
 	t.Helper()
 	opt.Version = "1.2.3"
+	if opt.Home == "" {
+		opt.Home = config.Home(t.TempDir())
+	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := &client{t: t, in: inW, out: make(chan map[string]any, 100), end: make(chan error, 1)}
@@ -62,7 +67,7 @@ func (c *client) next() map[string]any {
 			c.t.Fatal("연결 종료")
 		}
 		return m
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second): // starting PowerShell on a busy computer took more than 5
 		c.t.Fatal("응답 없음")
 	}
 	return nil

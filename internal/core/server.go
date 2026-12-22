@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/qqqqdh/ollacode/internal/config"
+	"github.com/qqqqdh/ollacode/internal/permission"
 	"github.com/qqqqdh/ollacode/internal/tools"
 )
 
@@ -51,17 +53,23 @@ type message struct {
 }
 
 type Options struct {
-	Version   string
-	TestTools bool          // adds approval_probe, which never touches files
-	PlanTTL   time.Duration // 0 means five minutes
+	Version    string
+	TestTools  bool          // adds approval_probe, which never touches files
+	PlanTTL    time.Duration // how long an unused plan stays valid; 0 means five minutes
+	ConfirmTTL time.Duration // how long an open question waits; 0 means PlanTTL if set, else 12 hours
+	Home       config.Home   // empty means the home directory of the user
 }
 
 type plan struct {
-	id, session, run, cwd, tool, decision string
-	read                                  tools.ReadArgs
-	fast                                  bool
-	probe                                 probeArgs
-	expires                               time.Time
+	id, session, run string
+	ask              bool
+	key              string // what "always allow" remembers; empty when nothing may be remembered
+	label, preview   string
+	edits            bool
+	writes           bool         // the core itself changes a file
+	recheck          func() error // rules that may have changed since the plan was made
+	do               func(context.Context) (tools.Output, error)
+	expires          time.Time
 }
 
 type probeArgs struct {
@@ -70,8 +78,10 @@ type probeArgs struct {
 }
 
 type run struct {
-	cancel context.CancelFunc
-	seq    int
+	session string
+	asking  bool // waits for an answer; guarded by Server.mu
+	cancel  context.CancelFunc
+	seq     int
 }
 
 type Server struct {
@@ -86,17 +96,31 @@ type Server struct {
 	plans   map[string]*plan
 	runs    map[string]*run
 	replies map[string]chan message
+	always  map[string]map[string]bool // approvals by session
 	nextID  int
 	probes  int
 }
 
 // Serve handles messages until in ends, then cancels whatever is still running.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, opt Options) error {
+	if opt.ConfirmTTL == 0 {
+		opt.ConfirmTTL = opt.PlanTTL
+	}
+	if opt.ConfirmTTL == 0 {
+		opt.ConfirmTTL = 12 * time.Hour
+	}
+	if opt.Home == "" {
+		home, err := config.UserHome()
+		if err != nil {
+			return err
+		}
+		opt.Home = home
+	}
 	if opt.PlanTTL == 0 {
 		opt.PlanTTL = 5 * time.Minute
 	}
 	ctx, stop := context.WithCancel(ctx)
-	s := &Server{opt: opt, ctx: ctx, out: out, plans: map[string]*plan{}, runs: map[string]*run{}, replies: map[string]chan message{}}
+	s := &Server{opt: opt, ctx: ctx, out: out, plans: map[string]*plan{}, runs: map[string]*run{}, replies: map[string]chan message{}, always: map[string]map[string]bool{}}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer stop()
@@ -170,6 +194,10 @@ func toolError(err error) *rpcError {
 	if errors.Is(err, context.Canceled) {
 		return &rpcError{Code: codeCancelled, Message: "취소됨"}
 	}
+	var ae *tools.ArgError
+	if errors.As(err, &ae) {
+		return &rpcError{Code: codeParams, Message: err.Error()}
+	}
 	re := &rpcError{Code: codeTool, Message: err.Error()}
 	var te *tools.Error
 	if errors.As(err, &te) {
@@ -210,6 +238,8 @@ func (s *Server) handle(m message) (any, error) {
 		return s.plan(m.Params)
 	case "cancel":
 		return s.cancel(m.Params)
+	case "session.reset":
+		return s.reset(m.Params)
 	}
 	return nil, &rpcError{Code: codeMethod, Message: "지원하지 않는 호출 " + m.Method}
 }
@@ -227,7 +257,7 @@ func (s *Server) initialize(raw json.RawMessage) (any, error) {
 			Message: fmt.Sprintf("코어 버전 불일치 · 코어 %s/규약 %d · 요청 %s/규약 %d", s.opt.Version, ProtocolVersion, p.ClientVersion, p.ProtocolVersion),
 			Data:    map[string]any{"coreVersion": s.opt.Version, "protocolVersion": ProtocolVersion}}
 	}
-	names := []string{"read_file"}
+	names := append(tools.Names(), "external")
 	if s.opt.TestTools {
 		names = append(names, "approval_probe")
 	}
@@ -237,45 +267,134 @@ func (s *Server) initialize(raw json.RawMessage) (any, error) {
 	return map[string]any{"protocolVersion": ProtocolVersion, "coreVersion": s.opt.Version, "tools": names}, nil
 }
 
-func (s *Server) plan(raw json.RawMessage) (any, error) {
-	var p struct {
-		SessionID string          `json:"sessionId"`
-		RunID     string          `json:"runId"`
-		Cwd       string          `json:"cwd"`
-		Tool      string          `json:"tool"`
-		Args      json.RawMessage `json:"args"`
-		Fast      bool            `json:"fast"`
+type planParams struct {
+	SessionID  string          `json:"sessionId"`
+	RunID      string          `json:"runId"`
+	Cwd        string          `json:"cwd"`
+	Tool       string          `json:"tool"`
+	Args       json.RawMessage `json:"args"`
+	Fast       bool            `json:"fast"`
+	Provider   string          `json:"provider"`
+	Mode       string          `json:"mode"`
+	Restricted bool            `json:"restricted"`
+}
+
+// external describes a tool that JavaScript still runs itself. The core only decides
+// and asks; tool.run then returns once per approval.
+type external struct {
+	Name     string          `json:"name"`
+	Label    string          `json:"label"`
+	MCP      bool            `json:"mcp"`
+	ReadOnly bool            `json:"readOnly"`
+	Edits    bool            `json:"edits"`
+	Preview  string          `json:"preview"`
+	Args     json.RawMessage `json:"arguments"`
+}
+
+func deny(stage string, err error) map[string]any {
+	d := map[string]any{"decision": permission.Deny, "stage": stage, "reason": err.Error()}
+	var te *tools.Error
+	if errors.As(err, &te) {
+		d["code"] = te.Code
 	}
+	return d
+}
+
+func (s *Server) plan(raw json.RawMessage) (any, error) {
+	var p planParams
 	if err := params(raw, &p); err != nil {
 		return nil, err
 	}
 	if p.SessionID == "" || p.RunID == "" {
 		return nil, &rpcError{Code: codeParams, Message: "sessionId와 runId가 필요합니다"}
 	}
-	pl := &plan{id: rand.Text(), session: p.SessionID, run: p.RunID, cwd: p.Cwd, tool: p.Tool, fast: p.Fast,
-		expires: time.Now().Add(s.opt.PlanTTL)}
-	switch {
-	case p.Tool == "read_file":
-		a, err := tools.ParseRead(p.Args)
-		if err != nil {
-			return nil, &rpcError{Code: codeParams, Message: err.Error()}
+	if p.Provider == "" {
+		p.Provider = "ollama"
+	}
+	pl := &plan{id: rand.Text(), session: p.SessionID, run: p.RunID, label: p.Tool, expires: time.Now().Add(s.opt.PlanTTL)}
+	answer := map[string]any{"planId": pl.id}
+	if p.Tool == "approval_probe" && s.opt.TestTools {
+		var a probeArgs
+		if err := params(p.Args, &a); err != nil {
+			return nil, err
 		}
-		if err := tools.CheckRead(p.Cwd, a); err != nil {
-			d := map[string]any{"decision": "deny", "reason": err.Error()}
-			var te *tools.Error
-			if errors.As(err, &te) {
-				d["code"] = te.Code
+		pl.ask, pl.preview = true, a.Label
+		pl.do = func(ctx context.Context) (tools.Output, error) { return s.probe(ctx, a) }
+	} else {
+		req, known := tools.Describe(p.Tool)
+		args := p.Args
+		if p.Tool == "external" {
+			var e external
+			if err := params(p.Args, &e); err != nil || e.Name == "" || e.Label == "" {
+				return nil, &rpcError{Code: codeParams, Message: "external 인자 형식 오류"}
+			}
+			if _, own := tools.Describe(e.Name); own {
+				return nil, &rpcError{Code: codeParams, Message: "코어 도구는 external로 승인할 수 없습니다"}
+			}
+			req, known = permission.Request{Tool: e.Name, MCP: e.MCP, ReadOnly: e.ReadOnly, Edits: e.Edits}, true
+			pl.label, pl.preview, args = e.Label, e.Preview, e.Args
+		}
+		if !known {
+			return deny("policy", errors.New("코어가 지원하지 않는 도구 "+p.Tool)), nil
+		}
+		req.Provider, req.Mode, req.Restricted = p.Provider, p.Mode, p.Restricted
+		pl.edits = req.Edits
+		pl.key = permission.ApprovalKey(p.Cwd, p.Provider, pl.label, args)
+		decide := func(approved bool) (permission.Decision, error) {
+			if req.Restricted { // these rules hold whatever the policy file says
+				if d := permission.Decide(req, config.Policy{}, approved); d.Kind == permission.Deny {
+					return d, errors.New(d.Reason)
+				}
+				var a struct {
+					Path string `json:"path"`
+				}
+				if len(args) > 0 && json.Unmarshal(args, &a) != nil {
+					return permission.Decision{}, errors.New("경로 오류")
+				}
+				if err := permission.RestrictedPath(p.Cwd, a.Path); err != nil {
+					return permission.Decision{}, err
+				}
+			}
+			policy, err := s.opt.Home.Policy(p.Provider)
+			if err != nil {
+				return permission.Decision{}, err
+			}
+			d := permission.Decide(req, policy, approved)
+			if d.Kind == permission.Deny {
+				return d, errors.New(d.Reason)
 			}
 			return d, nil
 		}
-		pl.read, pl.decision = a, "allow"
-	case p.Tool == "approval_probe" && s.opt.TestTools:
-		if err := params(p.Args, &pl.probe); err != nil {
-			return nil, err
+		s.mu.Lock()
+		approved := s.always[p.SessionID][pl.key]
+		s.mu.Unlock()
+		d, err := decide(approved)
+		if err != nil {
+			return deny("policy", err), nil
 		}
-		pl.decision = "ask"
-	default:
-		return map[string]any{"decision": "deny", "reason": "코어가 지원하지 않는 도구 " + p.Tool}, nil
+		pl.ask = d.Kind == permission.Ask
+		pl.recheck = func() error { _, err := decide(true); return err }
+		if p.Tool == "external" {
+			pl.do = func(context.Context) (tools.Output, error) { return tools.Output{}, nil }
+		} else {
+			ready, err := tools.Prepare(p.Tool, p.Cwd, p.Args, p.Fast)
+			var ae *tools.ArgError
+			if errors.As(err, &ae) {
+				return nil, err
+			}
+			if err != nil {
+				return deny("target", err), nil
+			}
+			pl.do = ready.Run
+			if e := ready.Edit; e != nil {
+				pl.preview, pl.writes = e.Path, true
+				answer["edit"] = map[string]any{"path": e.Path, "before": e.Before, "after": e.After, "count": e.Count}
+			}
+		}
+	}
+	answer["decision"] = permission.Allow
+	if pl.ask {
+		answer["decision"] = permission.Ask
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,7 +411,7 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 		return nil, &rpcError{Code: codeParams, Message: "이미 실행 중인 runId"}
 	}
 	s.plans[pl.id] = pl
-	return map[string]any{"decision": pl.decision, "planId": pl.id}, nil
+	return answer, nil
 }
 
 // begin consumes the plan in message order, so a plan can never run twice.
@@ -318,14 +437,16 @@ func (s *Server) begin(raw json.RawMessage) (func() (any, error), error) {
 		return nil, &rpcError{Code: codePlan, Message: "이미 실행 중인 runId"}
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	r := &run{cancel: cancel}
+	r := &run{session: pl.session, asking: pl.ask, cancel: cancel}
 	s.runs[pl.run] = r
 	return func() (any, error) {
 		defer cancel()
 		s.event(pl.run, r, "tool:start", nil)
-		text, err := s.execute(ctx, pl)
-		if ctx.Err() != nil {
-			err = context.Canceled // a cancelled run never reports success
+		out, err := s.execute(ctx, pl)
+		// A cancelled run does not report success, except for an edit that was already
+		// made: the caller must know about it to show it and to undo it.
+		if ctx.Err() != nil && (err != nil || !pl.writes) {
+			err = context.Canceled
 		}
 		state := "success"
 		if errors.Is(err, context.Canceled) {
@@ -337,10 +458,17 @@ func (s *Server) begin(raw json.RawMessage) (func() (any, error), error) {
 		s.mu.Lock()
 		delete(s.runs, pl.run)
 		s.mu.Unlock()
+		if errors.Is(err, context.Canceled) && out.Shell { // what the command printed before it was stopped
+			return nil, &rpcError{Code: codeCancelled, Message: "취소됨", Data: map[string]any{"text": out.Text}}
+		}
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"text": text}, nil
+		res := map[string]any{"text": out.Text}
+		if out.Shell {
+			res["isError"] = out.Failed
+		}
+		return res, nil
 	}, nil
 }
 
@@ -354,27 +482,36 @@ func (s *Server) event(id string, r *run, kind string, extra map[string]any) {
 	s.send(message{Method: "event", Params: b})
 }
 
-func (s *Server) execute(ctx context.Context, pl *plan) (string, error) {
-	if pl.decision == "ask" {
+func (s *Server) execute(ctx context.Context, pl *plan) (tools.Output, error) {
+	if pl.ask {
 		if err := s.confirm(ctx, pl); err != nil {
-			return "", err
+			return tools.Output{}, err
 		}
 	}
-	if pl.tool == "read_file" {
-		return tools.ReadFile(ctx, pl.cwd, pl.read, pl.fast)
+	if pl.recheck != nil {
+		if err := pl.recheck(); err != nil {
+			return tools.Output{}, err
+		}
 	}
-	select { // approval_probe
-	case <-time.After(time.Duration(pl.probe.DelayMS) * time.Millisecond):
+	if err := ctx.Err(); err != nil {
+		return tools.Output{}, err
+	}
+	return pl.do(ctx)
+}
+
+func (s *Server) probe(ctx context.Context, a probeArgs) (tools.Output, error) {
+	select {
+	case <-time.After(time.Duration(a.DelayMS) * time.Millisecond):
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return tools.Output{}, ctx.Err()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return tools.Output{}, ctx.Err()
 	}
 	s.probes++
-	return fmt.Sprintf("probe %d %s", s.probes, pl.probe.Label), nil
+	return tools.Output{Text: fmt.Sprintf("probe %d %s", s.probes, a.Label)}, nil
 }
 
 func (s *Server) confirm(ctx context.Context, pl *plan) error {
@@ -384,10 +521,12 @@ func (s *Server) confirm(ctx context.Context, pl *plan) error {
 	ch := make(chan message, 1)
 	s.replies[string(id)] = ch
 	s.mu.Unlock()
-	b, _ := json.Marshal(map[string]any{"runId": pl.run, "planId": pl.id, "label": pl.tool, "preview": pl.probe.Label,
-		"expiresInMs": max(0, time.Until(pl.expires).Milliseconds())})
+	// An open question waits longer than an unused plan: the user may be away, and the
+	// rules and the file are checked again before anything runs.
+	b, _ := json.Marshal(map[string]any{"runId": pl.run, "planId": pl.id, "label": pl.label, "preview": pl.preview,
+		"edits": pl.edits, "key": pl.key, "expiresInMs": s.opt.ConfirmTTL.Milliseconds()})
 	s.send(message{ID: id, Method: "ui.confirm", Params: b})
-	expire := time.NewTimer(time.Until(pl.expires))
+	expire := time.NewTimer(s.opt.ConfirmTTL)
 	defer expire.Stop()
 	defer func() {
 		s.mu.Lock()
@@ -402,14 +541,26 @@ func (s *Server) confirm(ctx context.Context, pl *plan) error {
 	case m := <-ch:
 		var a struct {
 			Allow  bool   `json:"allow"`
+			Always bool   `json:"always"`
 			PlanID string `json:"planId"`
 			Reason string `json:"reason"`
 		}
 		if m.Error != nil || json.Unmarshal(m.Result, &a) != nil || !a.Allow || a.PlanID != pl.id {
 			return &rpcError{Code: codeDenied, Message: "거부됨", Data: map[string]any{"reason": a.Reason}}
 		}
-		if time.Now().After(pl.expires) {
-			return &rpcError{Code: codePlan, Message: "승인 시간이 지났습니다"}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := ctx.Err(); err != nil { // an answer that crossed a cancel or a reset
+			return err
+		}
+		if a.Always && pl.key != "" {
+			if s.always[pl.session] == nil {
+				s.always[pl.session] = map[string]bool{}
+			}
+			s.always[pl.session][pl.key] = true
+		}
+		if r := s.runs[pl.run]; r != nil {
+			r.asking = false
 		}
 		return nil
 	}
@@ -437,4 +588,32 @@ func (s *Server) cancel(raw json.RawMessage) (any, error) {
 		n++
 	}
 	return map[string]any{"cancelled": n}, nil
+}
+
+// reset forgets the approvals and unused plans of a session, for a new conversation. An
+// open question belongs to the old one, so its run is cancelled.
+func (s *Server) reset(raw json.RawMessage) (any, error) {
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := params(raw, &p); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, pl := range s.plans {
+		if pl.session == p.SessionID {
+			delete(s.plans, id)
+			n++
+		}
+	}
+	for _, r := range s.runs {
+		if r.session == p.SessionID && r.asking {
+			r.cancel()
+			n++
+		}
+	}
+	delete(s.always, p.SessionID)
+	return map[string]any{"plans": n}, nil
 }

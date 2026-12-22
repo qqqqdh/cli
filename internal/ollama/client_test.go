@@ -230,3 +230,30 @@ func first2(c *Client, ctx context.Context) error {
 	_, err := c.Complete(ctx, Request{Model: "m"})
 	return err
 }
+
+// TestWholeAnswer reads one JSON value, which a proxy may spread over several lines.
+func TestWholeAnswer(t *testing.T) {
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if strings.HasPrefix(q.URL.Path, "/cut") {
+			w.Header().Set("Content-Length", "9999")
+		}
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	for _, c := range []struct{ path, body, text, err string }{
+		{"", "{\n  \"done\": true,\r\n  \"message\": {\n\"content\": \"답\"}\n}\n", "답", ""},
+		{"", `{"done":true,"message":{"content":"답"}}`, "답", ""},
+		{"", "", "", errIncomplete.Message},
+		{"", "{\n\"done\": false}", "", errIncomplete.Message},
+		{"/cut", "{\n\"done\": true}", "", errIncomplete.Message},
+		{"", "{\n\"done\": true", "", "해석하지 못했습니다"},
+		{"", "{\"done\":true}\n{\"done\":true}", "", "해석하지 못했습니다"},
+	} {
+		body = c.body
+		got, err := New(srv.URL+c.path).Complete(context.Background(), Request{Model: "m", Whole: true})
+		if got.Text != c.text || (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) {
+			t.Errorf("%q: %+v %v", c.body, got, err)
+		}
+	}
+}

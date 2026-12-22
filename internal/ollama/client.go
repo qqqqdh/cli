@@ -66,13 +66,15 @@ type Request struct {
 	Options   *jscompat.Value
 	Think     *jscompat.Value // true, false, a level, or nil to leave the choice to the model
 	KeepAlive *jscompat.Value // "30m" or seconds
+	Format    *jscompat.Value // JSON schema of the answer
+	Whole     bool            // one chunk with the complete answer
 }
 
 func (r Request) body() []byte {
 	b := jscompat.NewObject()
 	_ = b.Set("model", r.Model)
 	_ = b.Set("messages", jscompat.NewArray(r.Messages...))
-	_ = b.Set("stream", true)
+	_ = b.Set("stream", !r.Whole)
 	if r.Options != nil {
 		_ = b.Set("options", r.Options)
 	}
@@ -81,6 +83,9 @@ func (r Request) body() []byte {
 	}
 	if r.Think != nil {
 		_ = b.Set("think", r.Think)
+	}
+	if r.Format != nil {
+		_ = b.Set("format", r.Format)
 	}
 	if r.KeepAlive.Truthy() {
 		_ = b.Set("keep_alive", r.KeepAlive)
@@ -105,6 +110,9 @@ const (
 )
 
 var errUnfinished = &Error{Message: "네트워크 응답이 완료 전에 끝났습니다. /retry 로 다시 시도하세요."}
+
+// errIncomplete is for a whole answer, which is not part of the chat that /retry repeats.
+var errIncomplete = &Error{Message: "Ollama 응답이 완료 전에 끝났습니다."}
 
 // Chat streams the parts of an answer. The last pair carries the error, if any; a
 // cancelled ctx is reported as ctx.Err(). A stream that ends without "done" is an error.
@@ -144,8 +152,12 @@ func (c *Client) chat(ctx context.Context, r Request, yield func(*jscompat.Value
 		return &Error{Message: fmt.Sprintf("Ollama %d: %s", res.StatusCode, msg), Status: res.StatusCode, Body: msg}
 	}
 	lines, completed := bufio.NewReaderSize(res.Body, 32<<10), false
+	next, unfinished := readLine, errUnfinished
+	if r.Whole {
+		next, unfinished = readAll, errIncomplete
+	}
 	for {
-		line, err := readLine(lines)
+		line, err := next(lines)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -153,13 +165,13 @@ func (c *Client) chat(ctx context.Context, r Request, yield func(*jscompat.Value
 			if errors.Is(err, errLongLine) {
 				return err
 			}
-			return &Error{Message: errUnfinished.Message, Err: err}
+			return &Error{Message: unfinished.Message, Err: err}
 		}
 		if text := jscompat.Trim(string(line)); text != "" {
 			v, perr := jscompat.Parse([]byte(text))
 			if perr != nil {
-				if err == io.EOF { // cut off in the middle of a line
-					return &Error{Message: errUnfinished.Message, Err: perr}
+				if err == io.EOF && !r.Whole { // cut off in the middle of a line
+					return &Error{Message: unfinished.Message, Err: perr}
 				}
 				return &Error{Message: "Ollama 응답을 해석하지 못했습니다: " + perr.Error(), Err: perr}
 			}
@@ -181,12 +193,24 @@ func (c *Client) chat(ctx context.Context, r Request, yield func(*jscompat.Value
 		}
 	}
 	if !completed {
-		return errUnfinished
+		return unfinished
 	}
 	return nil
 }
 
 var errLongLine = &Error{Message: "Ollama 응답 한 줄이 64 MiB를 넘습니다."}
+
+// readAll returns the rest as one part, however many lines it has.
+func readAll(r *bufio.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxLine+1))
+	if len(data) > maxLine {
+		return nil, errLongLine
+	}
+	if err == nil {
+		err = io.EOF
+	}
+	return data, err
+}
 
 func readLine(r *bufio.Reader) ([]byte, error) {
 	var line []byte

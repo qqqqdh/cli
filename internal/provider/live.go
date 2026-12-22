@@ -387,7 +387,7 @@ var (
 	highHalf    = regexp.MustCompile(`^\\u[dD][89abAB]`)
 )
 
-const space = "[\\s\\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+const space = "[" + jscompat.Space + "]"
 
 // answerStream prints only the text of a JSON answer, never the arguments of a tool.
 func answerStream(print func(string)) func(string) {

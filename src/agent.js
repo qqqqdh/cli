@@ -13,14 +13,12 @@ import { builtinTools, routerTools } from './tools.js';
 import { parseToolCall, toolInputError } from './toolCalls.js';
 import { skillTools, parseFrontmatter } from './skills.js';
 import { imageTool, describeImages, readImageBase64, noVisionModelMessage } from './images.js';
-import { MarkdownStream, ThinkingStream } from './markdown.js';
+import { terminalEvents, editPreview } from './agentOutput.js';
 import {approvalKey,safePath} from './permissions.js';
-import { logRow } from './reviewPanel.js';
-import { renderDiff } from './diff.js';
 import { CONFIG_DIR } from './config.js';
 import { contextMessages, estimatedTokens, excerpt, historyBoundary, historyNotes, keepDiagnostics, validCheckpoint } from './context.js';
 import { serverMeta } from './mcpConfig.js';
-import { bold, dim, gray, green, red, yellow, println, truncate, oneLine, spinner } from './ui.js';
+import { truncate, oneLine } from './ui.js';
 
 /** Drops per-property descriptions to shrink tool schemas in fast mode. */
 function slimSchema(schema) {
@@ -50,12 +48,14 @@ export class Agent {
   /**
    * @param {object} o
    * @param {any} o.config
+   * @param {(event: object) => void} [o.onEvent] Synchronous output for this agent.
    * @param {import('./mcp.js').McpManager} o.mcp
    * @param {import('./skills.js').SkillRegistry} o.skills
    * @param {string[]} [o.mcpServers]  names of MCP servers this session uses (connected or still connecting)
    * @param {{confirm: (req: {label:string, preview:string, detail:string[]}) => Promise<{allow:boolean, always?:boolean, reason?:string}>}} o.ui
    */
-  constructor({ config, mcp, skills, ui, cwd, mcpServers = [] }) {
+  constructor({ config, mcp, skills, ui, cwd, mcpServers = [], onEvent = terminalEvents() }) {
+    this.emit = onEvent;
     this.config = config;
     this.mcp = mcp;
     this.skills = skills;
@@ -354,7 +354,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
   }
 
   async summarize(source, instruction, maxTokens, signal, inputLimit = 16000) {
-    const spin = spinner('컨텍스트 요약 중');
+    this.emit({ type: 'busy', text: '컨텍스트 요약 중' });
     const cap = Math.max(1, Math.min(maxTokens, Math.floor(this.numCtx / 10)));
     const limit = Math.max(16, Math.min(inputLimit, this.numCtx - cap - 256));
     let summary = '', complete = false;
@@ -380,7 +380,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     } catch {
       signal?.throwIfAborted();
       summary = '';
-    } finally { spin.stop(); }
+    } finally { this.emit({ type: 'idle' }); }
     signal?.throwIfAborted();
     const note = complete && summary.trim() ? excerpt(summary.trim(), cap * 3) : '[원문 발췌]\n' + excerpt(source, cap * 3);
     return keepDiagnostics(note, source, Math.min(480, cap * 2));
@@ -434,16 +434,16 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       msg.content += `\n\n[첨부 이미지: ${images.map((p) => path.basename(p)).join(', ')}]`;
       return msg;
     }
-    const spin = spinner(`이미지 ${images.length}개 읽는 중`);
+    this.emit({ type: 'busy', text: `이미지 ${images.length}개 읽는 중` });
     try {
       const { model, text: desc } = await describeImages({ config: this.config, files: images, signal,
         prompt: `The user attached ${images.length > 1 ? 'these images' : 'this image'} with the message: "${text.slice(0, 500)}". Describe what is relevant in detail and transcribe all visible text exactly.` });
-      spin.stop();
-      println(gray(`  ⎿ ${model}(으)로 이미지 ${images.length}개를 읽었습니다`));
+      this.emit({ type: 'idle' });
+      this.emit({ type: 'info', text: `  ⎿ ${model}(으)로 이미지 ${images.length}개를 읽었습니다` });
       msg.content += `\n\n<attached_images files="${images.map((p) => path.basename(p)).join(', ')}" described_by="${model}">\n${desc}\n</attached_images>`;
     } catch (e) {
-      spin.stop();
-      println(yellow(`⚠ ${e.message}`));
+      this.emit({ type: 'idle' });
+      this.emit({ type: 'warning', text: `⚠ ${e.message}` });
       msg.content += `\n\n[The user attached images (${images.join(', ')}) but they could not be read: ${e.message}]`;
     }
     return msg;
@@ -469,51 +469,44 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     let stalledRounds = 0, failedRounds = 0, deferred = false, reminded = false, reconnected = false;
     const stop = (reason, message) => {
       this.messages.push({ role: 'assistant', content: message });
-      println(yellow('⚠ ' + message));
+      this.emit({ type: 'warning', text: '⚠ ' + message });
       return { stopped: reason };
     };
 
     for (let turn = 0; turn < this.config.maxTurns; turn++) {
       let content = '', toolCalls = [], stats;
-      const md = new MarkdownStream();
-      const think = new ThinkingStream();
-      let spin;
-      const stopSpin = () => { spin?.stop(); spin = null; };
       try {
         let messages = await this.prepareContext(tools, signal);
         if(webExcerpt&&this.local&&turn===0&&messages.at(-1)?.role==='user'){
           const last=messages.at(-1);
           messages=[...messages.slice(0,-1),{...last,content:webExcerpt+'\n\n사용자 요청\n'+last.content}];
         }
-        spin = spinner(`${this.model} 생각 중`);
+        this.emit({ type: 'busy', text: `${this.model} 생각 중` });
         for await (const chunk of this.chat({
           host: this.config.ollamaHost,
           model: this.model,
           messages,
           tools,
-          preview:part=>{stopSpin();md.push(part);content+=part;},
+          preview: part => { this.emit({ type: 'text', text: part }); content += part; },
           think: this.think,
           keepAlive: this.config.keepAlive,
           options: this.chatOptions(),
           signal,
         })) {
           const msg = chunk.message ?? {};
-          if (msg.thinking && this.config.showThinking !== false) { stopSpin(); think.push(msg.thinking); }
+          if (msg.thinking && this.config.showThinking !== false) this.emit({ type: 'thinking', text: msg.thinking });
           if (msg.content) {
-            stopSpin();
-            if (think.started && !md.started) { think.end(); println(); }
-            md.push(msg.content);
+            this.emit({ type: 'text', text: msg.content });
             content += msg.content;
           }
           if (msg.tool_calls?.length) toolCalls.push(...msg.tool_calls);
           if (chunk.done) stats = chunk;
         }
       } catch (e) {
-        stopSpin();
-        md.end();
+        this.emit({ type: 'response:end' });
         if (e.name === 'AbortError') {
           // The REPL reports user cancellation once after unwinding the request.
-          if (!this.interactiveStats || !signal.aborted) println(yellow('  ⎿ 중단됨'));
+          if (!this.interactiveStats || !signal.aborted) this.emit({ type: 'warning', text: '  ⎿ 중단됨' });
           this.messages.push({ role: 'assistant', content: content || '(interrupted by user)' });
           return;
         }
@@ -523,18 +516,18 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
           /ECONNRESET|EPIPE|UND_ERR_SOCKET|세션 종료|socket hang up|connection closed/i.test(e.message+' '+e.cause?.code)){
           reconnected=true;
           this.disconnect();
-          println(yellow('연결이 끊어졌습니다. 응답 시작 전이라 1회 다시 연결합니다.'));
+          this.emit({ type: 'warning', text: '연결이 끊어졌습니다. 응답 시작 전이라 1회 다시 연결합니다.' });
           turn--;continue;
         }
         if (e instanceof OllamaError && /does not support tools/i.test(e.body ?? '') && tools.length) {
-          println(yellow(`⚠ ${this.model}은(는) 도구 호출을 지원하지 않습니다. 도구 없이 대화합니다.`));
+          this.emit({ type: 'warning', text: `⚠ ${this.model}은(는) 도구 호출을 지원하지 않습니다. 도구 없이 대화합니다.` });
           this.capabilities = (this.capabilities ?? ['completion']).filter((c) => c !== 'tools');
           tools = [];
           turn--;
           continue;
         }
         if (e instanceof OllamaError && /does not support thinking/i.test(e.body ?? '') && this.config.think !== undefined) {
-          println(yellow(`⚠ ${this.model}은(는) thinking을 지원하지 않습니다. 끕니다.`));
+          this.emit({ type: 'warning', text: `⚠ ${this.model}은(는) thinking을 지원하지 않습니다. 끕니다.` });
           this.config.think = undefined;
           turn--;
           continue;
@@ -542,9 +535,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         if (turn === 0) this.messages.pop(); // drop the user message so the history stays valid
         throw e;
       }
-      stopSpin();
-      if (!md.started) think.end();
-      md.end();
+      this.emit({ type: 'response:end' });
 
       if (stats) {
         this.stats.input += stats.prompt_eval_count ?? 0;
@@ -567,10 +558,8 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         }
         this.stats.turns++;
         if (stats?.eval_count && this.config.showStats !== false && !this.interactiveStats) {
-          const p = this.stats.lastPrompt;
-          const speed = this.local ? ` · ${this.stats.lastTps?.toFixed(1) ?? '?'} tok/s` : '';
-          const duration = this.local ? ` ${p.secs.toFixed(1)}s` : '';
-          println(dim(`  ${stats.eval_count} tokens${speed} · 프롬프트 ${p.tokens.toLocaleString()} tok${duration} · ctx ${this.contextPercent()}%`));
+          this.emit({ type: 'stats', tokens: stats.eval_count, prompt: this.stats.lastPrompt,
+            tps: this.stats.lastTps, local: this.local, context: this.contextPercent() });
         }
         return;
       }
@@ -589,7 +578,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         let result;
         if (invalid) {
           result = 'ERROR: ' + invalid;
-          println(yellow(`  ⎿ ${name} 호출 오류: ${invalid}`));
+          this.emit({ type: 'warning', text: `  ⎿ ${name} 호출 오류: ${invalid}` });
         } else {
           const outcome = await this.executeTool(name, args, handlers, signal);
           result = outcome.text;
@@ -663,18 +652,18 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     }
 
     const compact=this.interactiveStats && !this.config.verboseTools;
-    const title=logRow(label,preview);
-    if(!compact)println(title);
+    const title = { type: 'tool:preview', label, preview };
+    if(!compact)this.emit(title);
 
     // File edits: compute the change first so the user can see the diff.
     let diff = null, editPlan;
     if (edits) {
       try {
         editPlan = await h.tool.plan(args, { cwd: this.cwd });
-        diff = renderDiff(editPlan.before ?? '', editPlan.after, { maxLines: Math.max(1, (process.stdout.rows || 24) - 12) });
+        diff = editPreview(editPlan);
         diff.created = editPlan.before === null;
       } catch (e) {
-        println(red(`  ⎿ 오류: ${oneLine(e.message, 200)}`));
+        this.emit({ type: 'error', text: oneLine(e.message, 200) });
         return { isError: true, text: `ERROR: ${e.message}` };
       }
     }
@@ -684,16 +673,16 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     const auto = readOnly || mode === 'auto' || (mode === 'acceptEdits' && edits) || this.alwaysAllow.has(key);
     if (!auto) {
       const detail = diff ? diff.lines.map((l) => `    ${l}`) : [];
-      if(compact&&!edits)println(title);
+      if(compact&&!edits)this.emit(title);
       const answer = await this.ui.confirm({ label, preview: edits ? args.path : preview, detail, edits, diff });
       if (answer.allow && answer.always) this.alwaysAllow.add(key);
       if (!answer.allow) {
-        println(red('  ⎿ 거부됨') + (answer.reason ? gray(` — ${answer.reason}`) : ''));
+        this.emit({ type: 'denied', reason: answer.reason });
         return { isError: true, text: `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.` };
       }
     }
 
-    const spin = spinner(`${label} 실행 중`);
+    this.emit({ type: 'busy', text: `${label} 실행 중` });
     try {
       const ctx = {
         cwd: this.cwd,
@@ -710,23 +699,16 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         path: editPlan.path, before: editPlan.before, after: editPlan.after,
       });
       const result = typeof output === 'string' ? { text: output } : output;
-      spin.stop();
-      if (diff) {
-        println(logRow(diff.created?'새 파일':'수정',args.path,'+'+diff.added+' -'+diff.removed+'  /changes'));
-        if(auto&&!compact)for(const l of diff.lines.slice(0,4))println(logRow('',l));
-      } else {
-        const failed=result.isError||/\[exit code [1-9]/.test(result.text);
-        if(compact)println(logRow(failed?'실패':'완료',label+' · '+(failed?result.text:preview)));
-        else println(logRow('결과',result.text));
-      }
+      this.emit({ type: 'idle' });
+      this.emit({ type: 'tool:done', label, preview, compact, auto, diff, path: args?.path, result });
       return result;
     } catch (e) {
-      spin.stop();
+      this.emit({ type: 'idle' });
       let msg = e.name === 'AbortError' ? 'Interrupted by user' : e.message;
       if (name === 'read_file' && ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(e.code)) {
         msg += ' Use list_dir({"path":"."}) to locate the file before retrying read_file.';
       }
-      println(red(logRow('오류',msg)));
+      this.emit({ type: 'tool:error', text: msg });
       return { isError: true, text: `ERROR: ${msg}` };
     }
   }

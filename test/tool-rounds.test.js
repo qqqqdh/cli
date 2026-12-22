@@ -12,11 +12,11 @@ import { DEFAULT_CONFIG } from '../src/config.js';
 
 const tool = (name, args) => ({ function: { name, arguments: args } });
 
-async function fixture(t, next, maxTurns = 30) {
+async function fixture(t, next, maxTurns = 30, onEvent) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'ollacode-rounds-'));
   t.after(() => fs.rm(cwd, { recursive: true, force: true }));
   const calls = { model: 0, search: 0, resolve: 0, confirm: 0 };
-  const agent = new Agent({ cwd, mcpServers: ['catalog'],
+  const agent = new Agent({ cwd, onEvent, mcpServers: ['catalog'],
     config: { ...DEFAULT_CONFIG, maxTurns, showStats: false },
     skills: { list: () => [], suggest: () => [] },
     mcp: { directTools: () => [], relevantTo: () => [], uncatalogued: () => [],
@@ -26,6 +26,22 @@ async function fixture(t, next, maxTurns = 30) {
   agent.chat = async function* ({ messages }) { yield { done: true, message: next(++calls.model, messages) }; };
   return { agent, calls, cwd, run: text => agent.run(text, new AbortController().signal) };
 }
+
+test('output events keep model text separate from thinking and tool results', async t => {
+  const events = [];
+  const f = await fixture(t, n => n === 1
+    ? { tool_calls: [tool('list_dir', { path: '.' })] }
+    : { thinking: '검토', content: '완료' }, 2, e => events.push(e));
+  f.agent.config.showThinking = true;
+  await f.run('list files');
+  assert.deepEqual(events.map(e => e.type), [
+    'busy', 'response:end', 'tool:preview', 'busy', 'idle', 'tool:done',
+    'busy', 'thinking', 'text', 'response:end',
+  ]);
+  assert.equal(events.at(-3).text, '검토');
+  assert.equal(events.at(-2).text, '완료');
+  assert.equal(f.agent.lastAssistantText(), '완료');
+});
 
 test('alternating empty MCP targets and directory-shaped searches stop after three bad rounds', async t => {
   const f = await fixture(t, n => ({ tool_calls: [n % 2 ? tool('mcp_call_tool', {}) : tool('mcp_search_tools', { dir: '.' })] }));

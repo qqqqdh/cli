@@ -9,7 +9,9 @@ import {chat} from './chat.mjs';
 import {desktop} from './desktop.mjs';
 export const BASELINE='bb10f2f';
 const root=fileURLToPath(new URL('../..',import.meta.url));
-const tmp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ollacode-diff-')));
+// 네이티브 realpath로 8.3 짧은 이름을 풉니다. 그런 폴더에서는 오류 문구의 경로 표기만 JS와 Go가 다릅니다.
+const tmp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ollacode-diff-')));
+let boxes=100;const label=()=>boxes++; // 잘린 경로가 어긋나지 않도록 길이를 맞춥니다.
 const git=(...a)=>execFileSync('git',a,{cwd:root,maxBuffer:1<<28});
 try{
   const base=path.join(tmp,'baseline');fs.mkdirSync(base);
@@ -34,10 +36,11 @@ try{
     const r=await run(kind,[path.join(here,'cli-worker.mjs'),trees[kind],path.join(here,'cli-fixtures.json')],b);
     assert.equal(r.code,0,kind+' cli '+r.err.slice(-1500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
   const bridge=process.env.OLLACODE_DESKTOP??path.join(root,'..','ollacode.mjs'),hasBridge=fs.existsSync(bridge);
-  const app=k=>hasBridge?desktop(bridge,trees[k],()=>box(k,'app-'+Math.random().toString(36).slice(2))):[];
-  const [cliJs,cliGo,appJs,appGo,js,go,...talk]=await Promise.all([cli('js'),cli('go'),app('js'),app('go'),tool('js'),tool('go'),...['js','go'].map(k=>chat(b=>run(k,[path.join(trees[k],'bin','ollacode.js'),...b.args],b),()=>box(k,'chat-'+Math.random().toString(36).slice(2))))]);
+  const app=k=>hasBridge?desktop(bridge,trees[k],()=>box(k,'app-'+label())):[];
+  const [cliJs,cliGo,appJs,appGo,js,go,...talk]=await Promise.all([cli('js'),cli('go'),app('js'),app('go'),tool('js'),tool('go'),...['js','go'].map(k=>chat(b=>run(k,[path.join(trees[k],'bin','ollacode.js'),...b.args],b),()=>box(k,'chat-'+label())))]);
   let bad=0;
-  const same=(name,a,b)=>{try{assert.deepEqual(b,a);}catch{bad++;console.log('DIFF '+name+'\n  JS '+JSON.stringify(a).slice(0,700)+'\n  GO '+JSON.stringify(b).slice(0,700));}};
+  const firstDiff=(a,b)=>{const x=JSON.stringify(a),y=JSON.stringify(b);let i=0;while(x[i]===y[i]&&i<x.length)i++;return x.slice(Math.max(0,i-80),i+160)+' || GO '+y.slice(Math.max(0,i-80),i+160);};
+  const same=(name,a,b)=>{try{assert.deepEqual(b,a);}catch{bad++;if(process.env.GITHUB_ACTIONS)console.log('::error::'+(name+' JS '+firstDiff(a,b)).replace(/[\r\n]/g,' '));console.log('DIFF '+name+'\n  JS '+JSON.stringify(a).slice(0,700)+'\n  GO '+JSON.stringify(b).slice(0,700));}};
   assert.equal(js.length,go.length);
   let safer=0;
   js.forEach((r,i)=>{
@@ -54,6 +57,9 @@ try{
     .replace(/[^'"\s]*ollacode-diff-[^'"\s…]*/g,'<TMP>')
     .replace(/(?:[A-Z]:[\\/]+Users|\/Users|\/home)[\\/][^'"\s…]*/g,'<TMP>')+'\n');
   if(bad)process.exitCode=1;
+}catch(e){
+  if(process.env.GITHUB_ACTIONS)console.log('::error::'+String(e.stack).slice(0,1500).replace(/\r?\n/g,'%0A'));
+  throw e;
 }finally{
   fs.rmSync(path.join(tmp,'baseline','node_modules'),{force:true,recursive:false});
   fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5});

@@ -30,6 +30,11 @@ const api={
   recover:()=>new pending.Recovery(cwd).list(),
   pend:(request,items,closed)=>{const r=new pending.Recovery(cwd);r.save(request,items,'js',closed);return r.file;},
   profile:(cfg,action)=>{const text=profiles.profile(cwd,cfg,action);return [text,cfg,usage.budget()];},
+  loadText:(text,cfg,start)=>{
+    const file=trust.storage(cwd,'profiles')+'.json';
+    fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);usage.budget(start);
+    try{return {ok:true,text:profiles.profile(cwd,cfg,'load'),cfg,budget:usage.budget()};}catch{return {ok:false,cfg,budget:usage.budget()};}
+  },
   budget:usage.budget,
   track:async(kind,calls)=>{await usage.track(cwd,kind,async()=>{for(const [p,m,u] of calls)usage.meter(p,m,u);});return null;},
   usage:a=>usage.usage(cwd,a),costs:economy.costs,

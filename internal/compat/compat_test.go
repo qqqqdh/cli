@@ -427,6 +427,46 @@ func TestProfilesMatch(t *testing.T) {
 	same(t, "loaded profile", target, res[0].Items()[1])
 }
 
+// A profile written by hand or by an older version: a rejected one changes neither
+// the settings nor the budget, on both sides.
+func TestProfileLoadEdgesMatch(t *testing.T) {
+	b := newBox(t)
+	file, err := b.home.Storage(b.cwd, "profiles")
+	must(t, err)
+	file += ".json"
+	texts := []string{
+		`{"models":{"claude":{"model":"c","effort":"high"},"codex":"x"},"budget":0}`,
+		`{"models":{},"roles":{"codex":"한글 역할"}}`,
+		`{"models":{"antigravity":"a"},"budget":"off","windows":{"a":2048}}`,
+		`{"models":{"codex":{"effort":"low"}},"budget":5}`,
+		`{"models":{"claude":"c"},"budget":"x"}`,
+		`{"models":{"claude":"c"},"budget":-1}`,
+		`{"models":{"claude":"c"},"budget":1.5}`,
+		`{"models":{"claude":3}}`,
+		`{"budget":1}`,
+		`{"models":`,
+	}
+	cfg := `{"providerModels":{"claude":"old","other":"keep"},"providerEfforts":{"codex":"high"},"teamRoles":{"claude":"검토"},"modelWindows":{"old":4096}}`
+	loaded := 0
+	for _, text := range texts {
+		want := b.js(op{"loadText", text, object(t, cfg), 7})[0]
+		must(t, os.WriteFile(file, []byte(text), 0o600))
+		got := object(t, cfg)
+		shown, budget, err := b.home.LoadProfile(b.cwd, got, 7)
+		if (err == nil) != want.Get("ok").Truthy() || budget != jsBudget(want) {
+			t.Errorf("%s: GO %v %d, JS %s", text, err, budget, want.Bytes())
+			continue
+		}
+		same(t, text, got, want.Get("cfg"))
+		if err == nil {
+			loaded++
+		}
+		if err == nil && shown != want.Get("text").Text() {
+			t.Errorf("%s: shown\n GO %s\n JS %s", text, shown, want.Get("text").Text())
+		}
+	}
+}
+
 func TestUsageMatches(t *testing.T) {
 	b := newBox(t)
 	b.js(op{"track", "JS 작업", []any{[]any{"claude", "a", map[string]int{"input_tokens": 2000, "cache_read_input_tokens": 3, "output_tokens": 1}}, []any{"antigravity", "b", map[string]int{}}}})
@@ -542,4 +582,9 @@ func TestSkillsMatch(t *testing.T) {
 		}
 		same(t, "frontmatter", parsed, res[5])
 	}
+}
+
+func jsBudget(v *jscompat.Value) int64 {
+	n, _ := v.Get("budget").Num()
+	return int64(n)
 }

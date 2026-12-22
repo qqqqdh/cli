@@ -1,0 +1,17 @@
+[
+  { "name": "읽기 후 답변", "prompt": "a.txt 읽어줘", "turns": [
+    [{ "message": { "role": "assistant", "content": "", "tool_calls": [{ "function": { "name": "read_file", "arguments": { "path": "a.txt" } } }] } }],
+    [{ "message": { "role": "assistant", "content": "첫 줄은 " } }, { "message": { "role": "assistant", "content": "**한글**입니다.\n" } }]] },
+  { "name": "오류를 보고 다시 시도", "prompt": "읽어줘", "turns": [
+    [{ "message": { "role": "assistant", "content": "", "tool_calls": [{ "function": { "name": "read_file", "arguments": { "path": "missing.txt" } } }, { "function": { "name": "read_file", "arguments": { "path": ".env" } } }] } }],
+    [{ "message": { "role": "assistant", "content": "", "tool_calls": [{ "function": { "name": "read_file", "arguments": "{\"path\":\"a.txt\",\"offset\":\"2\"}" } }] } }],
+    [{ "message": { "role": "assistant", "content": "완료" } }]] },
+  { "name": "같은 실패 반복 중단", "prompt": "읽어줘", "turns": [
+    [{ "message": { "role": "assistant", "content": "", "tool_calls": [{ "function": { "name": "read_file", "arguments": { "path": "none" } } }] } }]] },
+  { "name": "도구 미지원 후 재시도", "prompt": "안녕", "turns": [
+    { "status": 400, "body": { "error": "mock does not support tools" } },
+    [{ "message": { "role": "assistant", "content": "안녕하세요" } }]] },
+  { "name": "모델 서버 오류", "prompt": "안녕", "turns": [{ "status": 500, "body": { "error": "boom" } }] },
+  { "name": "생각과 본문", "prompt": "안녕", "turns": [
+    [{ "message": { "role": "assistant", "content": "", "thinking": "검토" } }, { "message": { "role": "assistant", "content": "답" } }]] }
+]

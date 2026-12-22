@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ollacode-core protocol 1",
+  "type": "object",
+  "required": ["jsonrpc"],
+  "properties": { "jsonrpc": { "const": "2.0" } },
+  "oneOf": [
+    { "required": ["id", "method", "params"], "properties": { "method": { "const": "initialize" }, "params": { "type": "object", "required": ["protocolVersion", "clientVersion"], "properties": { "protocolVersion": { "type": "integer" }, "clientVersion": { "type": "string" } } } } },
+    { "required": ["id", "method", "params"], "properties": { "method": { "const": "tool.plan" }, "params": { "type": "object", "required": ["sessionId", "runId", "cwd", "tool", "args"], "properties": { "sessionId": { "type": "string", "minLength": 1 }, "runId": { "type": "string", "minLength": 1 }, "cwd": { "type": "string" }, "tool": { "type": "string" }, "args": { "type": "object" }, "fast": { "type": "boolean" } } } } },
+    { "required": ["id", "method", "params"], "properties": { "method": { "const": "tool.run" }, "params": { "type": "object", "required": ["sessionId", "planId"], "additionalProperties": false, "properties": { "sessionId": { "type": "string" }, "planId": { "type": "string" } } } } },
+    { "required": ["id", "method", "params"], "properties": { "method": { "const": "cancel" }, "params": { "type": "object", "required": ["runId"], "properties": { "runId": { "type": "string" } } } } },
+    { "required": ["id", "method", "params"], "properties": { "method": { "const": "ui.confirm" }, "params": { "type": "object", "required": ["runId", "planId", "label", "preview", "expiresInMs"], "properties": { "expiresInMs": { "type": "integer", "minimum": 0 } } } } },
+    { "required": ["method", "params"], "not": { "required": ["id"] }, "properties": { "method": { "const": "event" }, "params": { "oneOf": [
+      { "type": "object", "required": ["runId", "seq", "type"], "properties": { "seq": { "type": "integer", "minimum": 1 }, "type": { "const": "tool:start" } } },
+      { "type": "object", "required": ["runId", "seq", "type", "state"], "properties": { "seq": { "type": "integer", "minimum": 1 }, "type": { "const": "tool:end" }, "state": { "enum": ["success", "error", "cancelled"] } } }
+    ] } } },
+    { "required": ["id", "result"], "not": { "anyOf": [{ "required": ["method"] }, { "required": ["error"] }] }, "properties": { "result": { "type": "object" } } },
+    { "required": ["id", "error"], "not": { "anyOf": [{ "required": ["method"] }, { "required": ["result"] }] }, "properties": { "error": { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "integer" }, "message": { "type": "string" } } } } }
+  ]
+}

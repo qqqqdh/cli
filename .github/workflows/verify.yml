@@ -18,15 +18,21 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - uses: actions/setup-go@v5
         with:
-          go-version-file: src/code-nav/go.mod
+          go-version-file: go.mod
           cache: false
       - run: npm ci --ignore-scripts
+      - run: npm run build:core
+      - run: npm run test:go
+      - name: Compare with the 2.0.22 baseline
+        run: npm run test:diff
       - run: npm run check
       - run: node scripts/restart-test.js
       - run: npm run verify

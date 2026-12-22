@@ -1,0 +1,129 @@
+// Client for ollacode-core. There is deliberately no JavaScript fallback: when the
+// core is missing, mismatched or lost, the call fails and is never replayed.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {VERSION} from './help.js';
+import {cleanEnv} from './permissions.js';
+
+export const PROTOCOL=1;
+export const corePath=()=>fileURLToPath(new URL(`../bin/ollacode-core-${process.platform}-${process.arch}${process.platform==='win32'?'.exe':''}`,import.meta.url));
+const fail=(message,code)=>Object.assign(Error(message),code?{code}:{});
+
+export class Core{
+  constructor({file=corePath(),args=[],version=VERSION,confirm,onEvent}={}){
+    Object.assign(this,{file,args,version,confirm,onEvent});
+    this.session=randomUUID();
+    this.pending=new Map();
+    this.id=0;
+  }
+  start(){
+    // A new call may start a new core after a crash; the failed call itself stays failed.
+    return this.ready??=this.open().catch(e=>{this.close();throw e;});
+  }
+  async open(){
+    if(!fs.existsSync(this.file))throw fail('Go 코어 누락 · '+this.file+' · 패키지를 다시 설치하거나 npm run build:core 를 실행하세요.','CORE_MISSING');
+    // npm archives packed on Windows lose the executable bit.
+    if(process.platform!=='win32')try{fs.accessSync(this.file,fs.constants.X_OK);}catch{fs.chmodSync(this.file,0o755);}
+    const child=this.child=spawn(this.file,this.args,{env:cleanEnv(os.homedir()),cwd:path.dirname(this.file),windowsHide:true,stdio:['pipe','pipe','pipe']});
+    let rest=[],stderr='';
+    const lost=reason=>this.lose(child,fail('Go 코어 연결 끊김 · '+reason+(stderr?' · '+stderr.trim():''),'CORE_LOST'));
+    child.once('error',e=>lost(e.message));
+    child.once('close',(code,signal)=>lost('종료 '+(signal??code)));
+    child.stdin.on('error',()=>{}); // reported through close
+    child.stderr.on('data',b=>{stderr=(stderr+b).slice(-500);});
+    child.stdout.on('data',b=>{
+      for(let i;(i=b.indexOf(10))>=0;b=b.subarray(i+1)){
+        const line=Buffer.concat([...rest,b.subarray(0,i)]).toString();
+        rest=[];
+        let m;
+        try{m=JSON.parse(line);}catch{child.kill();return lost('응답 형식 오류');}
+        this.receive(child,m);
+      }
+      if(b.length)rest.push(b);
+    });
+    this.hold(false);
+    const info=await this.request('initialize',{protocolVersion:PROTOCOL,clientVersion:this.version},15000);
+    if(info.protocolVersion!==PROTOCOL||info.coreVersion!==this.version)throw fail('Go 코어 버전 불일치 · '+info.coreVersion,'CORE_VERSION');
+    this.info=info;
+    return this;
+  }
+  /** Keep Node alive only while an answer is outstanding. */
+  hold(on){
+    const c=this.child;
+    if(!c)return;
+    for(const s of [c,c.stdin,c.stdout,c.stderr])s[on?'ref':'unref']?.();
+  }
+  send(message){this.child?.stdin.write(JSON.stringify({jsonrpc:'2.0',...message})+'\n');}
+  request(method,params,timeout=0){
+    return new Promise((resolve,reject)=>{
+      if(!this.child)return reject(fail('Go 코어 연결 끊김','CORE_LOST'));
+      const id=++this.id;
+      const timer=timeout&&setTimeout(()=>{
+        // The outcome is unknown, so drop the connection instead of trusting a late answer.
+        this.lose(this.child,fail('Go 코어 응답 시간 초과 · '+method,'CORE_TIMEOUT'));
+      },timeout);
+      this.pending.set(id,{resolve,reject,timer});
+      this.hold(true);
+      this.send({id,method,params});
+    });
+  }
+  settle(id){
+    const p=this.pending.get(id);
+    if(!p)return;
+    clearTimeout(p.timer);
+    this.pending.delete(id);
+    if(!this.pending.size)this.hold(false);
+    return p;
+  }
+  receive(child,m){
+    if(child!==this.child)return;
+    if(m.method==='event')return this.onEvent?.(m.params);
+    if(m.method==='ui.confirm')return void this.ask(child,m);
+    if(m.method)return this.send({id:m.id,error:{code:-32601,message:'지원하지 않는 호출'}});
+    const p=this.settle(m.id);
+    if(!p)return;
+    if(!m.error)return p.resolve(m.result);
+    const code={[-32001]:'CORE_VERSION',[-32003]:'PLAN_INVALID',[-32004]:'CANCELLED',[-32005]:'DENIED'}[m.error.code];
+    p.reject(fail(m.error.message,m.error.data?.code??code));
+  }
+  async ask(child,{id,params}){
+    let answer={allow:false};
+    try{answer=await this.confirm?.(params)??answer;}catch{/* a broken dialog is a refusal */}
+    if(child===this.child)this.send({id,result:{planId:params.planId,allow:answer.allow===true,reason:answer.reason}});
+  }
+  lose(child,error){
+    if(child!==this.child)return;
+    this.child=this.ready=null;
+    for(const s of [child,child.stdin,child.stdout,child.stderr])s.unref?.();
+    child.stdin.destroy();
+    child.kill();
+    for(const [id] of this.pending)this.settle(id).reject(error);
+  }
+  close(){if(this.child)this.lose(this.child,fail('Go 코어 종료','CORE_LOST'));}
+
+  async plan(tool,args,{cwd,fast=false,runId=randomUUID()}){
+    await this.start();
+    return {runId,...await this.request('tool.plan',{sessionId:this.session,runId,cwd,tool,args,fast},30000)};
+  }
+  run(planId,timeout=0){return this.request('tool.run',{sessionId:this.session,planId},timeout);}
+  cancel(runId){return this.request('cancel',{runId},5000);}
+
+  async call(tool,args,{signal,timeout=30000,...ctx}){
+    signal?.throwIfAborted();
+    const runId=randomUUID();
+    const plan=await this.plan(tool,args,{...ctx,runId});
+    if(plan.decision==='deny')throw fail(plan.reason,plan.code);
+    const abort=()=>this.cancel(runId).catch(()=>{});
+    if(signal?.aborted){await abort();signal.throwIfAborted();}
+    signal?.addEventListener('abort',abort,{once:true});
+    try{return (await this.run(plan.planId,plan.decision==='ask'?0:timeout)).text;}
+    catch(e){signal?.throwIfAborted();throw e;}
+    finally{signal?.removeEventListener('abort',abort);}
+  }
+}
+let shared;
+export const core=()=>shared??=new Core();

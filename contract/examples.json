@@ -1,0 +1,56 @@
+[
+  { "name": "초기화 전 호출", "raw": true, "steps": [
+    { "send": { "id": 1, "method": "cancel", "params": { "runId": "a" } }, "expect": [{ "id": 1, "error": { "code": -32002 } }] }
+  ] },
+  { "name": "규약 불일치", "raw": true, "steps": [
+    { "send": { "id": 1, "method": "initialize", "params": { "protocolVersion": 99, "clientVersion": "$version" } }, "expect": [{ "id": 1, "error": { "code": -32001 } }] }
+  ] },
+  { "name": "버전 불일치", "raw": true, "steps": [
+    { "send": { "id": 1, "method": "initialize", "params": { "protocolVersion": 1, "clientVersion": "0.0.0" } }, "expect": [{ "id": 1, "error": { "code": -32001 } }] }
+  ] },
+  { "name": "읽기는 승인 없이 한 번 실행", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "read_file", "args": { "path": "sample.txt" } } }, "expect": [{ "id": 2, "result": { "decision": "allow" } }] },
+    { "send": { "id": 3, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "runId": "r", "seq": 1, "type": "tool:start" } },
+      { "method": "event", "params": { "runId": "r", "seq": 2, "type": "tool:end", "state": "success" } },
+      { "id": 3, "result": { "text": "    1\t한글\n    2\tb" } }] },
+    { "send": { "id": 4, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [{ "id": 4, "error": { "code": -32003 } }] }
+  ] },
+  { "name": "거부된 경로에는 계획이 없음", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "read_file", "args": { "path": ".env" } } }, "expect": [{ "id": 2, "result": { "decision": "deny", "reason": "작업 폴더 외부 또는 민감한 경로", "planId": null } }] }
+  ] },
+  { "name": "승인 후 실행", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "approval_probe", "args": { "label": "x" } } }, "expect": [{ "id": 2, "result": { "decision": "ask" } }] },
+    { "send": { "id": 3, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "seq": 1, "type": "tool:start" } },
+      { "id": "core-1", "method": "ui.confirm", "params": { "runId": "r", "planId": "$plan", "label": "approval_probe" } }] },
+    { "send": { "id": "core-1", "result": { "allow": true, "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "seq": 2, "type": "tool:end", "state": "success" } },
+      { "id": 3, "result": { "text": "probe 1 x" } }] }
+  ] },
+  { "name": "다른 계획의 승인은 거절", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "approval_probe", "args": { "label": "x" } } }, "expect": [{ "id": 2, "result": { "decision": "ask" } }] },
+    { "send": { "id": 3, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "seq": 1 } }, { "id": "core-1", "method": "ui.confirm" }] },
+    { "send": { "id": "core-1", "result": { "allow": true, "planId": "other" } }, "expect": [
+      { "method": "event", "params": { "seq": 2, "type": "tool:end", "state": "error" } }, { "id": 3, "error": { "code": -32005 } }] }
+  ] },
+  { "name": "승인 중 취소와 반복 취소", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "approval_probe", "args": { "label": "x" } } }, "expect": [{ "id": 2, "result": { "decision": "ask" } }] },
+    { "send": { "id": 3, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "seq": 1 } }, { "id": "core-1", "method": "ui.confirm" }] },
+    { "send": { "id": 4, "method": "cancel", "params": { "runId": "r" } }, "unordered": true, "expect": [
+      { "id": 4, "result": { "cancelled": 1 } },
+      { "method": "event", "params": { "seq": 2, "type": "tool:end", "state": "cancelled" } }, { "id": 3, "error": { "code": -32004 } }] },
+    { "send": { "id": 5, "method": "cancel", "params": { "runId": "r" } }, "expect": [{ "id": 5, "result": { "cancelled": 0 } }] },
+    { "send": { "id": "core-1", "result": { "allow": true, "planId": "$plan" } }, "expect": [] },
+    { "send": { "id": 6, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [{ "id": 6, "error": { "code": -32003 } }] }
+  ] },
+  { "name": "다른 세션의 계획 사용", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "read_file", "args": { "path": "sample.txt" } } }, "expect": [{ "id": 2, "result": { "decision": "allow" } }] },
+    { "send": { "id": 3, "method": "tool.run", "params": { "sessionId": "other", "planId": "$plan" } }, "expect": [{ "id": 3, "error": { "code": -32003 } }] }
+  ] },
+  { "name": "모르는 호출", "steps": [
+    { "send": { "id": 2, "method": "agent.run", "params": {} }, "invalid": true, "expect": [{ "id": 2, "error": { "code": -32601 } }] }
+  ] }
+]

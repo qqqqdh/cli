@@ -2,7 +2,8 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const OLLACODE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// OLLACODE_TARGET으로 2.0.22 기준판 등 다른 소스 트리를 같은 입력으로 검사합니다.
+export const OLLACODE = process.env.OLLACODE_TARGET ? path.resolve(process.env.OLLACODE_TARGET) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const load = name => import(pathToFileURL(path.join(OLLACODE, 'src', name + '.js')).href);
 export const PROJECT = process.cwd();
 

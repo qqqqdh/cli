@@ -1,2 +1,4 @@
 node_modules/
 dist/
+bin/ollacode-core-*
+qa-repro/results.json

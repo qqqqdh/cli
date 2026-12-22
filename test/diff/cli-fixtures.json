@@ -1,0 +1,120 @@
+[
+ {
+  "name": "codex 성공",
+  "provider": "codex",
+  "source": "recorded",
+  "version": "codex-cli 0.179.0",
+  "stdout": [
+   "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-0000-0000-000000000000\"}",
+   "{\"type\":\"turn.started\"}",
+   "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"Hi! What can I help you with today?\",\"phase\":\"final_answer\"}}",
+   "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":15029,\"cached_input_tokens\":9728,\"cache_write_input_tokens\":0,\"output_tokens\":14,\"reasoning_output_tokens\":0}}"
+  ],
+  "stderr": "WARNING: This thread is configured to ask a human for approval.\n"
+ },
+ {
+  "name": "codex 도구 제안",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"```json\\n{\\\"tool\\\":\\\"read_file\\\",\\\"arguments\\\":{\\\"path\\\":\\\"a.txt\\\"}}\\n```\"}}",
+   "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}"
+  ]
+ },
+ {
+  "name": "codex 답변 형식",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"answer\\\":\\\"완료\\\"}\"}}",
+   "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}"
+  ]
+ },
+ {
+  "name": "codex 잘못된 인수",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"tool\\\":\\\"read_file\\\",\\\"arguments\\\":[]}\"}}",
+   "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}"
+  ]
+ },
+ {
+  "name": "codex 실패 이벤트",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"turn.failed\",\"error\":{\"message\":\"usage limit\"}}"
+  ],
+  "exit": 1
+ },
+ {
+  "name": "codex 완료 전 종료",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"부분\"}}"
+  ]
+ },
+ {
+  "name": "codex 비정상 종료",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "not json"
+  ],
+  "stderr": "boom\n",
+  "exit": 7
+ },
+ {
+  "name": "codex 취소",
+  "provider": "codex",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"부분\"}}"
+  ],
+  "hang": true,
+  "cancel": true
+ },
+ {
+  "name": "claude 미로그인",
+  "provider": "claude",
+  "source": "recorded",
+  "version": "2.1.292",
+  "stdout": [
+   "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Not logged in · Please run /login\",\"session_id\":\"00000000-0000-0000-0000-000000000000\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}"
+  ],
+  "exit": 1
+ },
+ {
+  "name": "claude 성공",
+  "provider": "claude",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"{\\\"answer\\\":\\\"안녕\\\"}\",\"usage\":{\"input_tokens\":3,\"cache_read_input_tokens\":4,\"output_tokens\":2}}"
+  ]
+ },
+ {
+  "name": "antigravity 성공",
+  "provider": "antigravity",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"안녕\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+  ]
+ },
+ {
+  "name": "antigravity 실패",
+  "provider": "antigravity",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": [
+   "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"quota\"}}"
+  ],
+  "exit": 1
+ },
+ {
+  "name": "빈 응답",
+  "provider": "claude",
+  "source": "synthetic: src/providers.js collect()",
+  "stdout": []
+ }
+]

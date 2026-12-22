@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {shell,readText} from './bounded.js';
 import {safePath} from './permissions.js';
+import {core} from './core.js';
 import { serverMeta } from './mcpConfig.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__', '.next']);
@@ -29,15 +30,7 @@ export const builtinTools = [
     },
     readOnly: true,
     preview: (a) => a.path,
-    async run(a, ctx) {
-      const text = await readText(resolvePath(ctx, a.path));
-      const lines = text.split(/\r?\n/);
-      const start = Math.max(1, a.offset ?? 1);
-      // Fast mode reads less by default: every line read has to be processed again on later turns.
-      const end = Math.min(lines.length, start - 1 + (a.limit ?? (ctx.fast ? 250 : 2000)));
-      const body = lines.slice(start - 1, end).map((l, i) => `${String(start + i).padStart(5)}\t${l}`).join('\n');
-      return end < lines.length ? `${body}\n… (${lines.length} lines total; use offset to read more)` : body;
-    },
+    run: (a, ctx) => core().call('read_file', a, ctx),
   },
   {
     name: 'write_file',

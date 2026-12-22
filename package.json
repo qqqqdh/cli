@@ -1,17 +1,21 @@
 {
   "name": "ollama-agent-cli",
-  "version": "2.0.22",
+  "version": "2.1.0-alpha.0",
   "description": "Ollama-powered agent CLI with MCP (REA) support",
   "scripts": {
     "start": "node bin/ollacode.js",
+    "build:core": "node scripts/build-core.mjs",
+    "pretest": "node scripts/build-core.mjs",
     "test": "node scripts/test-suite.js",
     "test:soak": "node scripts/soak.js",
     "bench": "node scripts/bench.js",
     "verify": "npm test && npm run bench && npm run test:soak && go -C src/code-nav test ./...",
-    "release:check": "node scripts/release.js",
+    "release:check": "node scripts/build-core.mjs --all && node scripts/release.js",
     "check": "node scripts/check.js",
     "test:qa": "node qa-repro/run-all.mjs",
-    "test:restart": "node scripts/restart-test.js"
+    "test:restart": "node scripts/restart-test.js",
+    "test:go": "go vet ./... && go test ./...",
+    "test:diff": "node test/diff/run.mjs"
   },
   "keywords": [],
   "author": "",

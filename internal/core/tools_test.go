@@ -237,6 +237,21 @@ func TestExternalCannotStandInForCoreTools(t *testing.T) {
 	}
 }
 
+func TestWriteWithoutContentIsRefused(t *testing.T) {
+	b := open(t)
+	p := b.file("a.txt", "old")
+	for _, mode := range []string{"auto", "acceptEdits"} {
+		for _, args := range []map[string]any{{"path": "a.txt"}, {"path": "a.txt", "content": nil}} {
+			b.n++
+			b.send(map[string]any{"id": b.n, "method": "tool.plan", "params": map[string]any{"sessionId": "s", "runId": "r", "cwd": b.cwd, "tool": "write_file", "args": args, "mode": mode}})
+			if m := b.next(); !failed(m, codeParams) {
+				t.Fatal(mode, args, m)
+			}
+		}
+	}
+	b.want(p, "old")
+}
+
 func TestResetEndsAnOpenQuestion(t *testing.T) {
 	b := open(t)
 	p := b.file("a.txt", "old")

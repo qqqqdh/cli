@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,38 @@ func TestGlobStaysInside(t *testing.T) {
 		if out, err := p.Run(t.Context()); err != nil || out.Text != want {
 			t.Errorf("%s: %q %v, 기대 %q", pattern, out.Text, err, want)
 		}
+	}
+}
+
+// write_file needs content like the JS tool; a missing one must not empty the file.
+func TestWriteNeedsContent(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(a, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`{"path":"a.txt"}`, `{"path":"a.txt","content":null}`, `{"path":"n.txt"}`, `{"path":"n.txt","content":null}`} {
+		var ae *ArgError
+		if _, err := Prepare("write_file", dir, json.RawMessage(raw), false); !errors.As(err, &ae) {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+	if got, err := os.ReadFile(a); err != nil || string(got) != "old" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "n.txt")); !os.IsNotExist(err) {
+		t.Fatal("새 파일을 만들었습니다")
+	}
+	// An explicit empty string is still a valid write.
+	p, err := Prepare("write_file", dir, json.RawMessage(`{"path":"a.txt","content":""}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(a); err != nil || len(got) != 0 {
+		t.Fatalf("%q %v", got, err)
 	}
 }
 

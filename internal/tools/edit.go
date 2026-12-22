@@ -17,17 +17,14 @@ import (
 var errChanged = errors.New("미리보기 이후 파일이 변경되었습니다. 다시 읽고 변경 내용을 확인하세요.")
 
 func writeFile(cwd string, a args, _ bool) (*Prepared, error) {
-	if a.Path == nil {
+	if a.Path == nil || a.Content == nil {
 		return nil, &ArgError{"write_file"}
 	}
 	t, err := locate(cwd, *a.Path)
 	if err != nil {
 		return nil, err
 	}
-	e := &Edit{Path: t.Path()}
-	if a.Content != nil {
-		e.After = *a.Content
-	}
+	e := &Edit{Path: t.Path(), After: *a.Content}
 	text, err := readText(t)
 	var te *Error
 	if err == nil {

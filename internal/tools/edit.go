@@ -157,16 +157,67 @@ func apply(ctx context.Context, cwd, p string, t permission.Target, e *Edit) err
 	if text != *e.Before {
 		return errChanged
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	if err := overwrite(writable(f), t.Path(), e.After); err != nil {
+		return restore(t, *e.Before, err)
+	}
+	return nil
+}
+
+// file is what edits write through; tests replace writable to make writes fail.
+type file interface {
+	io.Seeker
+	io.StringWriter
+	Truncate(int64) error
+	Close() error
+}
+
+var writable = func(f *os.File) file { return f }
+
+// overwrite replaces the whole content of w with text and closes it.
+func overwrite(w file, path, text string) error {
+	err := func() error {
+		if _, err := w.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := w.WriteString(text); err != nil {
+			return convert(err, "write", path)
+		}
+		if err := w.Truncate(int64(len(text))); err != nil {
+			return convert(err, "ftruncate", path)
+		}
+		return nil
+	}()
+	if err != nil {
+		w.Close()
 		return err
 	}
-	if _, err := f.WriteString(e.After); err != nil {
-		return convert(err, "write", t.Path())
+	if err := w.Close(); err != nil {
+		return convert(err, "close", path)
 	}
-	if err := f.Truncate(int64(len(e.After))); err != nil {
-		return convert(err, "ftruncate", t.Path())
+	return nil
+}
+
+// restore puts the approved original back after a failed write, so a failed edit leaves
+// the file as the preview showed it. The error says so when that did not work either.
+func restore(t permission.Target, before string, cause error) error {
+	f, _, err := openText(t, os.O_RDWR)
+	if err == nil {
+		defer f.Close()
+		err = overwrite(writable(f), t.Path(), before)
 	}
-	return f.Close()
+	if err != nil {
+		return noted(cause, "원래 내용을 되돌리지 못해 파일이 일부만 바뀌었을 수 있습니다")
+	}
+	return cause
+}
+
+// noted adds a note to err and keeps its code.
+func noted(err error, note string) error {
+	var te *Error
+	if errors.As(err, &te) {
+		return &Error{te.Code, te.Message + " (" + note + ")"}
+	}
+	return fmt.Errorf("%w (%s)", err, note)
 }
 
 func create(t permission.Target, text string) error {
@@ -194,8 +245,14 @@ func create(t permission.Target, text string) error {
 		return convert(err, "open", t.Path())
 	}
 	defer f.Close()
-	if _, err := f.WriteString(text); err != nil {
-		return convert(err, "write", t.Path())
+	// A file that is not ours any more must not be removed, so a failed write leaves it.
+	w := writable(f)
+	if _, err := w.WriteString(text); err != nil {
+		w.Close()
+		return noted(convert(err, "write", t.Path()), "만든 파일에 일부 내용만 남아 있을 수 있습니다")
 	}
-	return f.Close()
+	if err := w.Close(); err != nil {
+		return noted(convert(err, "close", t.Path()), "만든 파일에 일부 내용만 남아 있을 수 있습니다")
+	}
+	return nil
 }

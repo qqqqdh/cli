@@ -37,3 +37,17 @@ test('the default code-nav server finds Go definitions and callers in the select
     await manager.closeAll();
   }
 });
+
+test('the core is made executable before code-nav starts, and a failure does not stop the program', async (t) => {
+  const { loadConfig } = await import('../src/config.js');
+  const changed = [];
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  t.mock.method(fs, 'accessSync', () => { throw Error('EACCES'); });
+  const chmod = t.mock.method(fs, 'chmodSync', (file, mode) => { changed.push([path.basename(file), mode]); });
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  assert.match(loadConfig(os.tmpdir(), { initializeUser: false }).mcpServers['code-nav'].command, /ollacode-core-linux-/);
+  assert.deepEqual(changed, [[`ollacode-core-linux-${process.arch}`, 0o755]]);
+  chmod.mock.mockImplementation(() => { throw Error('EPERM'); });
+  assert.ok(loadConfig(os.tmpdir(), { initializeUser: false }).mcpServers['code-nav'].command);
+});

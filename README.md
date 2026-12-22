@@ -235,7 +235,7 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
 
 **코드 탐색 (`code-nav`)** 은 현재 프로젝트의 소스를 읽는 내장 stdio 서버입니다. 예를 들어 “Decode 함수를 어디서 호출해?”라고 물으면 Go 구문 트리에서 같은 패키지의 직접 호출을 찾을 수 있습니다. `graph_map`은 구조, `graph_ask`는 심볼 정의, `graph_callers`는 호출 위치를 반환합니다. `lsp`는 설치된 언어 서버를 통해 정의·참조·호버를 조회합니다. JS/TS용 언어 서버와 TypeScript는 `npm install`로 함께 설치됩니다. Go의 LSP 조회는 `gopls`를 사용합니다.
 
-Windows x64용 실행 파일을 함께 제공합니다. 다른 플랫폼은 Go 1.25 이상으로 첫 연결 때 포함된 소스를 실행합니다. `ollacode mcp disable code-nav`로 끄고 `ollacode mcp enable code-nav`로 다시 켤 수 있습니다.
+도구 실행에 쓰는 `ollacode-core`에 들어 있어 Go를 따로 설치할 필요가 없습니다. `ollacode mcp disable code-nav`로 끄고 `ollacode mcp enable code-nav`로 다시 켤 수 있습니다.
 
 ```powershell
 ollacode mcp                                   # 상태 목록

@@ -1,4 +1,5 @@
 import { trusted } from './trust.js';
+import { corePath, makeExecutable } from './core.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -121,16 +122,9 @@ export function loadConfig(cwd, { initializeUser = true } = {}) {
       import.meta.resolve('typescript');
       srv.env.OLLACODE_JS_LSP=fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs'));
     }catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
-    const name = `code-nav-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`;
-    const executable = fileURLToPath(new URL('../bin/' + name, import.meta.url));
-    if (fs.existsSync(executable)) {
-      srv.command = executable;
-      srv.args = ['--root', cwd];
-    } else {
-      const source = fileURLToPath(new URL('./code-nav', import.meta.url));
-      srv.command = 'go';
-      srv.args = ['-C', source, 'run', '-buildvcs=false', '.', '--root', cwd];
-    }
+    srv.command = corePath();
+    try { makeExecutable(srv.command); } catch { /* starting the server reports the reason */ }
+    srv.args = ['code-nav', '--root', cwd];
   }
   return config;
 }

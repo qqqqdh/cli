@@ -9,7 +9,7 @@
     "test": "node scripts/test-suite.js",
     "test:soak": "node scripts/soak.js",
     "bench": "node scripts/bench.js",
-    "verify": "npm test && npm run bench && npm run test:soak && go -C src/code-nav test ./...",
+    "verify": "npm test && npm run bench && npm run test:soak && npm run test:go",
     "release:check": "node scripts/build-core.mjs --all && node scripts/release.js",
     "check": "node scripts/check.js",
     "test:qa": "node qa-repro/run-all.mjs",

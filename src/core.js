@@ -9,6 +9,10 @@ import {VERSION} from './help.js';
 
 export const PROTOCOL=1;
 export const corePath=()=>fileURLToPath(new URL(`../bin/ollacode-core-${process.platform}-${process.arch}${process.platform==='win32'?'.exe':''}`,import.meta.url));
+/** npm archives packed on Windows lose the executable bit. */
+export function makeExecutable(file){
+  if(process.platform!=='win32')try{fs.accessSync(file,fs.constants.X_OK);}catch{fs.chmodSync(file,0o755);}
+}
 const fail=(message,code)=>Object.assign(Error(message),code?{code}:{});
 
 export class Core{
@@ -25,8 +29,7 @@ export class Core{
   }
   async open(){
     if(!fs.existsSync(this.file))throw fail('Go 코어 누락 · '+this.file+' · 패키지를 다시 설치하거나 npm run build:core 를 실행하세요.','CORE_MISSING');
-    // npm archives packed on Windows lose the executable bit.
-    if(process.platform!=='win32')try{fs.accessSync(this.file,fs.constants.X_OK);}catch{fs.chmodSync(this.file,0o755);}
+    makeExecutable(this.file);
     // run_shell inherits this environment, as it did when Node started the shell.
     const child=this.child=spawn(this.file,this.args,{cwd:path.dirname(this.file),windowsHide:true,stdio:['pipe','pipe','pipe']});
     let rest=[],stderr='';

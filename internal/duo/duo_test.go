@@ -714,3 +714,50 @@ func TestLinksStayOutside(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// lateStop is stopped at its second check, which a write makes after closing its file, and runs then first.
+type lateStop struct {
+	context.Context
+	checks int
+	then   func()
+}
+
+func (c *lateStop) Err() error {
+	if c.checks++; c.checks < 2 {
+		return nil
+	}
+	c.then()
+	return context.Canceled
+}
+
+// TestStoppedWriteKeepsOthersFiles checks that a stopped write removes only its own temporary file.
+func TestStoppedWriteKeepsOthersFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	apply(t, dir, []change{{"old.txt", "이전"}})
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
+	w := &workspace{dir, root, map[string]string{}, contextLimit}
+	str := jscompat.NewString
+
+	// Another worker puts its own file at the new path right after the write closes it.
+	other := func() {
+		must(t, os.WriteFile(filepath.Join(dir, "새 폴더", "new.txt"), []byte("다른 작업자"), 0o666))
+	}
+	_, err = w.write(&lateStop{Context: context.Background(), then: other}, str("새 폴더/new.txt"), str("모델"))
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "새 파일이 일부만 쓰인 채 남아 있을 수 있습니다: 새 폴더/new.txt") {
+		t.Error(err)
+	}
+
+	_, err = w.inspect(str("old.txt"))
+	must(t, err)
+	_, err = w.write(&lateStop{Context: context.Background(), then: func() {}}, str("old.txt"), str("새 내용"))
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "남아 있을 수") {
+		t.Error(err)
+	}
+	want := map[string]string{"old.txt": "이전", filepath.Join("새 폴더", "new.txt"): "다른 작업자"}
+	if got := tree(t, dir); !reflect.DeepEqual(got, want) {
+		t.Error(got)
+	}
+}

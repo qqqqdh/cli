@@ -14,7 +14,7 @@ import (
 func graphCatalog() []tool {
 	return []tool{
 		{"graph_map", "Go 프로젝트 구조. Map source directories, declared functions and types, and frequently called functions.", schema("path:string")},
-		{"graph_ask", "Go 심볼 정의 검색. Find declared functions, methods, and types by name and source line.", schema("query!:string limit:integer")},
+		{"graph_ask", "Go 심볼 정의 검색. Find declared functions, methods, types, constants and variables by name and source line.", schema("query!:string limit:integer")},
 		{"graph_callers", "Go 함수 호출 위치. Locate direct unqualified calls in the same package.", schema("symbol!:string")},
 	}
 }
@@ -70,6 +70,13 @@ func (g *sourceGraph) addFile(name, source string) {
 		switch node := decl.(type) {
 		case *ast.GenDecl:
 			for _, spec := range node.Specs {
+				if v, ok := spec.(*ast.ValueSpec); ok {
+					for _, id := range v.Names {
+						if id.Name != "_" {
+							g.symbols = append(g.symbols, graphSymbol{id.Name, node.Tok.String(), name, pkg, loc.PositionFor(id.Pos(), false).Line, false})
+						}
+					}
+				}
 				if t, ok := spec.(*ast.TypeSpec); ok {
 					g.symbols = append(g.symbols, graphSymbol{
 						t.Name.Name, "type", name, pkg, loc.PositionFor(t.Name.Pos(), false).Line, false,
@@ -160,6 +167,9 @@ func (g sourceGraph) definitions(query string, limit int) string {
 			matches = append(matches, symbol)
 		}
 	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		return strings.EqualFold(matches[i].name, query) && !strings.EqualFold(matches[j].name, query)
+	})
 	if len(matches) == 0 {
 		return fmt.Sprintf("no symbol matches %q — the graph only indexes symbol NAMES; fall back to grep for content/text matches", query)
 	}

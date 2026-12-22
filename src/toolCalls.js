@@ -11,6 +11,14 @@ export function parseToolCall(raw) {
     error = 'Expected a JSON object for function.arguments. Correct the arguments and retry.';
     args = {};
   }
+  // Some local providers serialize optional numeric arguments as JSON strings.
+  if(name==='read_file'&&!error){
+    args={...args};
+    for(const k of ['offset','limit']){
+      if(args[k]===null||args[k]==='')delete args[k];
+      else if(typeof args[k]==='string'&&/^[1-9][0-9]{0,7}$/.test(args[k]))args[k]=Number(args[k]);
+    }
+  }
   if (!name) error = 'Missing function.name. Choose a named tool; use list_dir({"path":"."}) to inspect the project.';
   return { call: { ...raw, function: { ...fn, name: name || 'invalid_tool_call', arguments: args } }, error };
 }

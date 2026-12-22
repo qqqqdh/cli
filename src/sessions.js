@@ -1,4 +1,7 @@
 // Conversation persistence for /resume, --continue and /export.
+import {privateDirectory,archiveOlder} from './privacy.js';
+import {mask} from './guard.js';
+import {seal,unseal} from './vault.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -14,7 +17,7 @@ export function newSession(cwd, model) {
 function readSnapshot(file, id) {
   let session;
   try {
-    session = JSON.parse(fs.readFileSync(file, 'utf8'));
+    session = JSON.parse(unseal(fs.readFileSync(file, 'utf8'),'session:'+id));
   } catch (err) {
     if (err.code === 'ENOENT' || err instanceof SyntaxError) return null;
     throw err;
@@ -26,7 +29,7 @@ function readSnapshot(file, id) {
 function writeSnapshot(file, session) {
   const staged = `${file}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(staged, JSON.stringify(session), { flag: 'wx', mode: 0o600, flush: true });
+    fs.writeFileSync(staged, seal(JSON.stringify(session,(k,v)=>typeof v==='string'?mask(v):v),'session:'+session.id), { flag: 'wx', mode: 0o600, flush: true });
     fs.renameSync(staged, file);
   } finally {
     fs.rmSync(staged, { force: true });
@@ -38,13 +41,19 @@ export function saveSession(session) {
   if (!userMsgs.length) return;
   session.updated = new Date().toISOString();
   session.title ||= userMsgs[0].content.replace(/\s+/g, ' ').slice(0, 80);
-  fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+  privateDirectory(SESSIONS_DIR);
   // Images are large and already on disk; keep only text in the saved transcript.
   const messages = session.messages.slice(1).map(({ images, ...m }) => (images ? { ...m, content: `${m.content}\n[이미지 ${images.length}개]` } : m));
   const file = path.join(SESSIONS_DIR, `${session.id}.json`);
   const previous = readSnapshot(file, session.id);
   if (previous) writeSnapshot(file + '.previous', previous);
-  writeSnapshot(file, { ...session, messages });
+  writeSnapshot(file, { ...session, messages,managed:1 });
+  if(!previous)archiveOlder(SESSIONS_DIR,29,n=>{
+    const f=path.join(SESSIONS_DIR,n);
+    if(!fs.lstatSync(f,{throwIfNoEntry:false})?.isFile())return false;
+    const item=readSnapshot(f,n.slice(0,-5));
+    return item?.managed===1&&item.cwd===session.cwd&&item.id!==session.id;
+  });
 }
 
 /** Newest first; sessions from `cwd` come before others. */
@@ -88,4 +97,15 @@ export function timeAgo(iso) {
   if (s < 3600) return `${Math.floor(s / 60)}분 전`;
   if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
   return `${Math.floor(s / 86400)}일 전`;
+}
+
+export function archived(cwd){
+  const dir=path.join(SESSIONS_DIR,'archive');
+  if(!fs.existsSync(dir))return [];
+  return fs.readdirSync(dir).sort().reverse().flatMap(n=>{
+    const id=n.match(/^[\d.]+-([a-f0-9]{8})\.json$/)?.[1];
+    if(!id)return [];
+    const s=readSnapshot(path.join(dir,n),id)??readSnapshot(path.join(dir,n+'.previous'),id);
+    return s?.cwd===cwd?[s]:[];
+  });
 }

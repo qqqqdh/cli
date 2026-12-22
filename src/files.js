@@ -44,13 +44,17 @@ export class FileIndex {
 
   /** Fuzzy-ish match: basename prefix > path substring > subsequence. */
   match(query, limit = 50) {
-    const q = query.toLowerCase();
+    const q = query.replaceAll('\\','/').replace(/^\.\//,'').toLowerCase();
     const scored = [];
     for (const f of this.list()) {
       const lf = f.toLowerCase();
       const base = path.posix.basename(lf.replace(/\/$/, ''));
       let score = 0;
       if (!q) score = 1 / (1 + f.split('/').length);
+      else if (lf===q) score=7;
+      else if (base===q) score=6;
+      else if (lf.endsWith('/'+q)) score=5;
+      else if (lf.startsWith(q)) score=4;
       else if (base.startsWith(q)) score = 3;
       else if (lf.includes(q)) score = 2;
       else if (isSubsequence(q, lf)) score = 1;

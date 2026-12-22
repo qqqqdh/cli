@@ -22,6 +22,7 @@ export async function* chatStream({ host, model, messages, tools, options, think
   if (keepAlive) body.keep_alive = keepAlive;
 
   const release=reserve(JSON.stringify(body));
+  try{
   let res;
   try {
     res = await ollamaFetch(`${host}/api/chat`, {
@@ -42,6 +43,7 @@ export async function* chatStream({ host, model, messages, tools, options, think
   }
 
   const decoder = new TextDecoder();
+  let completed=false;
   let buf = '';
   for await (const chunk of res.body) {
     buf += decoder.decode(chunk, { stream: true });
@@ -52,14 +54,23 @@ export async function* chatStream({ host, model, messages, tools, options, think
       if (!line) continue;
       const json = JSON.parse(line);
       if (json.error) throw new OllamaError(`Ollama: ${json.error}`, 500, json.error);
-      if (json.done) meter('ollama', model, json,release);
+      if (json.done){completed=true;meter('ollama', model, json,release);}
       yield json;
     }
   }
+  buf+=decoder.decode();
+  if(buf.trim()){
+    const json=JSON.parse(buf);
+    if(json.error)throw new OllamaError('Ollama: '+json.error,500,json.error);
+    if(json.done){completed=true;meter('ollama',model,json,release);}
+    yield json;
+  }
+  if(!completed)throw new OllamaError('네트워크 응답이 완료 전에 끝났습니다. /retry 로 다시 시도하세요.');
+  }finally{release();}
 }
 
-export async function listModels(host) {
-  const res = await ollamaFetch(`${host}/api/tags`);
+export async function listModels(host, signal) {
+  const res = await ollamaFetch(`${host}/api/tags`, { signal });
   if (!res.ok) throw new OllamaError(`Ollama ${res.status}`, res.status);
   const { models } = await res.json();
   return models ?? [];

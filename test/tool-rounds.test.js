@@ -165,3 +165,36 @@ test('print mode honors its round budget, returns incomplete, and does not charg
     });
   assert.deepEqual([retries, rounds], [1, 2]);
 });
+
+test('changing invalid paths cannot consume all rounds',async t=>{
+ const f=await fixture(t,n=>({tool_calls:[tool('read_file',{path:'absent-'+n})]}));
+ assert.equal((await f.run('locate files')).stopped,'stalled');
+ assert.equal(f.calls.model,6);
+ assert.ok(f.agent.messages.some(m=>m.content?.includes('Change strategy')));
+});
+
+test('restricted batch defers edits, requests one native call and respects approvals',async t=>{
+ const f=await fixture(t,n=>n===1?{tool_calls:[
+   tool('read_file',{path:'input',offset:'1',limit:'5'}),
+   tool('write_file',{path:'answer',content:'wrong'})
+ ]}:n===2?{content:'{"name":"write_file","parameters":{"path":"answer","content":"never"}}'}:
+ n===3?{tool_calls:[tool('write_file',{path:'answer',content:'correct'})]}:{content:'done'});
+ f.agent.config.restricted=true;
+ await fs.writeFile(path.join(f.cwd,'input'),'correct');
+ await f.run('copy');
+ assert.equal(f.calls.confirm,1);
+ assert.equal(await fs.readFile(path.join(f.cwd,'answer'),'utf8'),'correct');
+ assert.ok(f.agent.messages.some(m=>m.role==='tool'&&m.tool_name==='read_file'&&m.content.includes('correct')));
+ f.agent.undo();
+ await assert.rejects(fs.stat(path.join(f.cwd,'answer')),{code:'ENOENT'});
+});
+
+test('repeated JSON prose cannot execute a deferred edit',async t=>{
+ const f=await fixture(t,n=>n===1?{tool_calls:[
+  tool('read_file',{path:'missing'}),tool('write_file',{path:'answer',content:'wrong'})
+ ]}:{content:'{"name":"write_file","parameters":{"path":"answer","content":"wrong"}}'});
+ f.agent.config.restricted=true;
+ assert.equal((await f.run('copy')).stopped,'stalled');
+ assert.equal(f.calls.confirm,0);
+ assert.equal(f.calls.model,3);
+});

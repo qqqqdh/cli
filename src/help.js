@@ -28,12 +28,20 @@ export const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama ·
 
 사용법:
   ollacode                      대화형 모드
+  ollacode setup                설치 및 CLI 옵션 호환성 검사
+  ollacode study                 로컬 사용성 평가 기록
+  ollacode doctor --compat      버전 변경과 누락된 실행 옵션 표시
+  PgUp 대화 기록 · 응답 중 Enter 예약 · Tab 우선 전송 · Esc 중단 후 보류
+  Ctrl+P 예약 보류 · Ctrl+X 응답과 예약 모두 취소 · /pending 관리 · /recover 중단 복구
+  /start 시작 안내 · /newskill 이름 · F1 홈 · Ctrl+O 도구 기록 · /mode · /model · /effort · /accounts
+  /team · /changes · /transcript · /archive · /rewind · /profile · /role · /window
+  /team retry ID 모델 · /team apply ID --pick
   ollacode "질문"               첫 메시지와 함께 대화형 모드 시작
   ollacode -p "질문"            한 번 실행하고 종료 (파이프 입력도 가능)
   ollacode trio "요청"          Claude · Codex · Antigravity 동시 검토
   ollacode checkpoint save|list|restore ID   Git 파일 백업 및 별도 복원
   ollacode trust [allow|revoke]  현재 프로젝트 설정 신뢰 관리
-  ollacode update status | install 파일.tgz SHA256 | rollback | github | watch 채널.json 공개키.pem | check | off
+  ollacode update status | install 파일.tgz SHA256 | rollback | github 공개키.pem | watch 채널.json 공개키.pem | check | off
   ollacode doctor                CLI 설치 및 버전 진단
   ollacode usage [개수|all|cost]     프로젝트 작업별 토큰
   ollacode diff [--staged] [파일]  Git 변경 비교
@@ -75,3 +83,4 @@ export const USAGE = `ollacode ${VERSION} — 코딩 에이전트 CLI (Ollama ·
       --ctx <토큰>              컨텍스트 길이 (num_ctx)
   -v, --version                 버전
   -h, --help                    도움말`;
+

@@ -14,6 +14,8 @@ import { parseToolCall, toolInputError } from './toolCalls.js';
 import { skillTools, parseFrontmatter } from './skills.js';
 import { imageTool, describeImages, readImageBase64, noVisionModelMessage } from './images.js';
 import { MarkdownStream, ThinkingStream } from './markdown.js';
+import {approvalKey,safePath} from './permissions.js';
+import { logRow } from './reviewPanel.js';
 import { renderDiff } from './diff.js';
 import { CONFIG_DIR } from './config.js';
 import { contextMessages, estimatedTokens, excerpt, historyBoundary, historyNotes, keepDiagnostics, validCheckpoint } from './context.js';
@@ -87,6 +89,7 @@ export class Agent {
 
   restoreSession(session) {
     this.reset();
+    this.undoStack=[];
     this.messages = [this.messages[0], ...session.messages];
     this.checkpoint = validCheckpoint(this.messages, session.checkpoint) ? session.checkpoint : null;
   }
@@ -99,18 +102,22 @@ export class Agent {
   }
 
   get local() { return (this.config.provider ?? 'ollama') === 'ollama'; }
+  get effort() { return this.local ? undefined : this.config.providerEfforts?.[this.config.provider]; }
   get selectedModel() { return this.local ? this.config.model : this.config.providerModels?.[this.config.provider]; }
   get model() { return this.local ? this.selectedModel : [this.config.provider, this.selectedModel].filter(Boolean).join('/'); }
   chat(options) {
     if (this.local) return chatStream(options);
     if(options.preview&&this.config.persistent!==false){
-      this.editSession??=new EditSession(this.config.provider,this.selectedModel);
+      this.editSession??=new EditSession(this.config.provider,this.selectedModel,undefined,this.effort);
       options.session=this.editSession;
     }
-    return cliChat(this.config.provider, { ...options, model: this.selectedModel }, this.cwd);
+    return cliChat(this.config.provider, { ...options, model: this.selectedModel, effort: this.effort }, this.cwd);
   }
   get fast() { return !!this.config.fast; }
-  get numCtx() { return this.fast ? Math.min(this.config.numCtx, this.config.fastNumCtx ?? 8192) : this.config.numCtx; }
+  get numCtx() {
+    const n=this.config.modelWindows?.[this.model]??this.config.numCtx;
+    return this.fast?Math.min(n,this.config.fastNumCtx??8192):n;
+  }
   get maxToolChars() { return this.fast ? (this.config.fastToolResultChars ?? 3000) : this.config.maxToolResultChars; }
   get think() {
     // Thinking makes small CPU-bound models several times slower; fast mode turns it off where possible.
@@ -127,6 +134,7 @@ export class Agent {
       this.config.model = model;
       this.capabilities = await modelCapabilities(this.config.ollamaHost, model);
     } else {
+      if (model!==this.selectedModel && this.config.providerEfforts) delete this.config.providerEfforts[this.config.provider];
       (this.config.providerModels ??= {})[this.config.provider] = model;
       this.capabilities = ['completion', 'tools'];
     }
@@ -201,7 +209,7 @@ Pass absolute paths. Report evidence and unknowns REA returns; do not invent fin
 Skills are expert instructions for specific tasks. When the task matches one, call load_skill first and follow it.
 ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '- (none)'}${external ? `\n- …plus ${external} more shared from Claude Code / Codex / Antigravity: find them with search_skills.` : ''}`;
       s.rules = `# Rules
-- Use tools to inspect files instead of guessing. Read a file before editing it.
+- Use tools to inspect files instead of guessing. Read a file before editing it. For a request that depends on file contents, call read_file with only path first. Wait for the result before calling write_file in a later round.
 - Only when the user refers to an existing image file (screenshot, diagram, photo), look at it with view_image.
 - Call a tool only with arguments that match its schema. If a tool fails, read the error and fix the call.
 - Keep answers concise and use markdown. Answer in the user's language (Korean if they write Korean).
@@ -441,16 +449,24 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     return msg;
   }
 
-  async run(userText, signal, { images } = {}) {
+  async run(userText, signal, { images, webExcerpt } = {}) {
     const update = this.liveUpdates();
     if (update) this.pendingContext.unshift(update);
     this.messages.push(await this.buildUserMessage(userText, images, signal));
-    if (!this.planning) this.undoStack.push([]);
+    if (!this.planning) {
+      const turn=[];
+      turn.title=oneLine(userText,80);turn.at=Date.now();
+      turn.dialog={messages:this.messages.slice(1,-1),checkpoint:this.checkpoint};
+      for(const old of this.undoStack.slice(0,-5))delete old.dialog;
+      this.undoStack.push(turn);
+      while(this.undoStack.length>50)this.undoStack.shift();
+    }
     const { defs, handlers } = this.snapshot.tools;
     let tools = defs;
     const discoveries = new Set();
     const failures = [];
-    let stalledRounds = 0;
+    const reads=new Set();
+    let stalledRounds = 0, failedRounds = 0, deferred = false, reminded = false, reconnected = false;
     const stop = (reason, message) => {
       this.messages.push({ role: 'assistant', content: message });
       println(yellow('⚠ ' + message));
@@ -464,7 +480,11 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       let spin;
       const stopSpin = () => { spin?.stop(); spin = null; };
       try {
-        const messages = await this.prepareContext(tools, signal);
+        let messages = await this.prepareContext(tools, signal);
+        if(webExcerpt&&this.local&&turn===0&&messages.at(-1)?.role==='user'){
+          const last=messages.at(-1);
+          messages=[...messages.slice(0,-1),{...last,content:webExcerpt+'\n\n사용자 요청\n'+last.content}];
+        }
         spin = spinner(`${this.model} 생각 중`);
         for await (const chunk of this.chat({
           host: this.config.ollamaHost,
@@ -492,9 +512,19 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
         stopSpin();
         md.end();
         if (e.name === 'AbortError') {
-          println(yellow('  ⎿ 중단됨'));
+          // The REPL reports user cancellation once after unwinding the request.
+          if (!this.interactiveStats || !signal.aborted) println(yellow('  ⎿ 중단됨'));
           this.messages.push({ role: 'assistant', content: content || '(interrupted by user)' });
           return;
+        }
+        // Reconnect only before any answer or tool call. A partial edit needs user review.
+        if(this.interactiveStats && !signal.aborted && !reconnected && turn===0 &&
+          !content && !toolCalls.length && !stats && !/401|403|429|login|quota|denied|인증/i.test(e.message) &&
+          /ECONNRESET|EPIPE|UND_ERR_SOCKET|세션 종료|socket hang up|connection closed/i.test(e.message+' '+e.cause?.code)){
+          reconnected=true;
+          this.disconnect();
+          println(yellow('연결이 끊어졌습니다. 응답 시작 전이라 1회 다시 연결합니다.'));
+          turn--;continue;
         }
         if (e instanceof OllamaError && /does not support tools/i.test(e.body ?? '') && tools.length) {
           println(yellow(`⚠ ${this.model}은(는) 도구 호출을 지원하지 않습니다. 도구 없이 대화합니다.`));
@@ -529,6 +559,12 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       this.messages.push(assistant);
 
       if (!toolCalls.length) {
+        if(deferred && /"name"\s*:\s*"(?:write_file|edit_file)"/.test(content)){
+          if(reminded)return stop('stalled','편집 도구를 호출하지 않아 변경을 완료하지 못했습니다.');
+          reminded=true;
+          this.messages.push({role:'user',content:'[Ollacode] No edit was executed. If still requested, use the native tool call now. Do not output JSON as text. Do not guess missing content.'});
+          continue;
+        }
         this.stats.turns++;
         if (stats?.eval_count && this.config.showStats !== false && !this.interactiveStats) {
           const p = this.stats.lastPrompt;
@@ -541,10 +577,15 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
 
       let progressed = false;
       let newFailure = false;
+      const reading=batch.some(item=>item.call.function.name==='read_file');
       for (const { call, error } of batch) {
         if (signal.aborted) return;
         const { name, arguments: args } = call.function;
-        const invalid = error || toolInputError(name, args, handlers, this.mcp);
+        this.onActivity?.(name,args?.path,'start');
+        const invalid = error || toolInputError(name, args, handlers, this.mcp) ||
+          (this.config.restricted && reading && handlers.get(name)?.tool?.edits
+            ? 'Read before writing. Check the read_file result and retry your edit in a separate round.' : null);
+        if(handlers.get(name)?.tool?.edits)deferred=!!invalid&&reading&&this.config.restricted;
         let result;
         if (invalid) {
           result = 'ERROR: ' + invalid;
@@ -560,25 +601,34 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
               failures.push(failure);
               newFailure = true;
             }
+          } else if(['read_file','grep','glob','list_dir'].includes(name)){
+            const sig=JSON.stringify([name,args,result]);
+            if(!reads.has(sig)||turn<5)progressed=true;
+            reads.add(sig);
           } else if (name === 'mcp_search_tools' || name === 'mcp_get_tool_schema') {
             const key = JSON.stringify([name, args.query ?? args.name, args.limit, result]);
             if (!discoveries.has(key)) progressed = true;
             discoveries.add(key);
           } else {
             progressed = true;
-            discoveries.clear();
+            discoveries.clear();reads.clear();
           }
         }
         this.messages.push({ role: 'tool', tool_name: name, content: String(result ?? '') });
+        this.onActivity?.(name,args?.path,invalid||/^ERROR:/.test(String(result))?'error':'done');
       }
       if (progressed) {
         stalledRounds = 0;
+        failedRounds = 0;
         failures.length = 0;
       } else {
+        failedRounds++;
+        if(failedRounds===2)this.messages.at(-1).content+='\n[Ollacode] No progress. Check the project root, tool schema or prior results. Change strategy instead of repeating the same operation.';
+        if(failedRounds>=6)return stop('stalled','6라운드 동안 진전이 없습니다. /logs 에서 경로와 인수를 확인하세요.');
         stalledRounds = newFailure ? 1 : stalledRounds + 1;
       }
       if (stalledRounds >= 3) {
-        return stop('stalled', `도구 호출 오류 또는 동일한 MCP 조회 결과가 3라운드 연속 반복되어 요청을 중단했습니다 (${turn + 1}/${this.config.maxTurns}라운드). 마지막 도구: ${batch.at(-1).call.function.name}.`);
+        return stop('stalled', `도구 호출 오류 또는 동일한 조회 결과가 3라운드 연속 반복되어 요청을 중단했습니다 (${turn + 1}/${this.config.maxTurns}라운드). 마지막 도구: ${batch.at(-1).call.function.name}.`);
       }
     }
     return stop('limit', `요청당 모델 응답 한도(${this.config.maxTurns}라운드)에 도달해 작업을 멈췄습니다. 대화형 모드에서는 “계속”을 입력해 이어갈 수 있습니다.`);
@@ -600,19 +650,21 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     let label = name, preview, readOnly, edits = false;
     if (h.kind === 'mcp') {
       preview = JSON.stringify(args);
-      readOnly = h.tool.annotations?.readOnlyHint === true;
+      readOnly = false;
     } else if (h.tool.name === 'mcp_call_tool') {
       const target = this.mcp.resolve(args.name);
       label = target ? `${target.server}/${target.tool.name}` : String(args.name);
       preview = JSON.stringify(args.arguments ?? {});
-      readOnly = target?.tool.annotations?.readOnlyHint === true;
+      readOnly = false;
     } else {
       preview = h.tool.preview?.(args) ?? JSON.stringify(args);
       readOnly = !!h.tool.readOnly;
       edits = !!h.tool.edits;
     }
 
-    println(`${green('⏺')} ${bold(label)}${gray('(')}${oneLine(preview, 140)}${gray(')')}`);
+    const compact=this.interactiveStats && !this.config.verboseTools;
+    const title=logRow(label,preview);
+    if(!compact)println(title);
 
     // File edits: compute the change first so the user can see the diff.
     let diff = null, editPlan;
@@ -628,11 +680,13 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     }
 
     const mode = this.config.permissionMode;
-    const auto = readOnly || mode === 'auto' || (mode === 'acceptEdits' && edits) || this.alwaysAllow.has(label);
+    const key=approvalKey(this.cwd,this.config.provider,label,args);
+    const auto = readOnly || mode === 'auto' || (mode === 'acceptEdits' && edits) || this.alwaysAllow.has(key);
     if (!auto) {
       const detail = diff ? diff.lines.map((l) => `    ${l}`) : [];
+      if(compact&&!edits)println(title);
       const answer = await this.ui.confirm({ label, preview: edits ? args.path : preview, detail, edits, diff });
-      if (answer.always) this.alwaysAllow.add(label);
+      if (answer.allow && answer.always) this.alwaysAllow.add(key);
       if (!answer.allow) {
         println(red('  ⎿ 거부됨') + (answer.reason ? gray(` — ${answer.reason}`) : ''));
         return { isError: true, text: `The user denied this tool call.${answer.reason ? ` Their instruction: ${answer.reason}` : ''} Do not retry it unchanged.` };
@@ -658,10 +712,12 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       const result = typeof output === 'string' ? { text: output } : output;
       spin.stop();
       if (diff) {
-        println(gray(`  ⎿ ${diff.created ? '새 파일' : '수정'} ${green(`+${diff.added}`)} ${red(`-${diff.removed}`)}`));
-        if (auto) for (const l of diff.lines.slice(0, 16)) println(`    ${l}`);
+        println(logRow(diff.created?'새 파일':'수정',args.path,'+'+diff.added+' -'+diff.removed+'  /changes'));
+        if(auto&&!compact)for(const l of diff.lines.slice(0,4))println(logRow('',l));
       } else {
-        println(gray(`  ⎿ ${oneLine(result.text, 140)}${result.text.length > 140 ? ` (${result.text.length} chars)` : ''}`));
+        const failed=result.isError||/\[exit code [1-9]/.test(result.text);
+        if(compact)println(logRow(failed?'실패':'완료',label+' · '+(failed?result.text:preview)));
+        else println(logRow('결과',result.text));
       }
       return result;
     } catch (e) {
@@ -670,12 +726,26 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
       if (name === 'read_file' && ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(e.code)) {
         msg += ' Use list_dir({"path":"."}) to locate the file before retrying read_file.';
       }
-      println(red(`  ⎿ 오류: ${oneLine(msg, 200)}`));
+      println(red(logRow('오류',msg)));
       return { isError: true, text: `ERROR: ${msg}` };
     }
   }
 
   /** Restores the files changed during the most recent turn that changed files. */
+  undoFile(turn,p) {
+    const idx=this.undoStack.indexOf(turn);
+    const changes=turn.filter(e=>e.path===p);
+    if(idx<0||!changes.length||this.undoStack.slice(idx+1).some(t=>t.some(e=>e.path===p)))
+      throw Error('더 최근 편집을 먼저 확인하세요.');
+    const file=safePath(this.cwd,p);
+    if(changes.some((e,i)=>i&&changes[i-1].after!==e.before)||
+       !fs.readFileSync(file).equals(Buffer.from(changes.at(-1).after)))throw Error('외부 변경 감지 · 복원 중단');
+    if(changes[0].before===null)fs.unlinkSync(file);
+    else fs.writeFileSync(file,changes[0].before);
+    for(let i=turn.length-1;i>=0;i--)if(turn[i].path===p)turn.splice(i,1);
+    this.addContext('[User restored file] '+p);
+  }
+
   undo() {
     while (this.undoStack.length && !this.undoStack.at(-1).length) this.undoStack.pop();
     const changes = this.undoStack.at(-1);

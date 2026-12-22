@@ -1,6 +1,6 @@
 {
   "name": "ollama-agent-cli",
-  "version": "2.0.10",
+  "version": "2.0.22",
   "description": "Ollama-powered agent CLI with MCP (REA) support",
   "scripts": {
     "start": "node bin/ollacode.js",
@@ -8,7 +8,10 @@
     "test:soak": "node scripts/soak.js",
     "bench": "node scripts/bench.js",
     "verify": "npm test && npm run bench && npm run test:soak && go -C src/code-nav test ./...",
-    "release:check": "node scripts/release.js"
+    "release:check": "node scripts/release.js",
+    "check": "node scripts/check.js",
+    "test:qa": "node qa-repro/run-all.mjs",
+    "test:restart": "node scripts/restart-test.js"
   },
   "keywords": [],
   "author": "",
@@ -17,8 +20,6 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "smol-toml": "^1.9.1",
-    "typescript": "^6.0.3",
-    "typescript-language-server": "^5.3.0",
     "undici": "^8.12.3"
   },
   "bin": {
@@ -32,5 +33,9 @@
     "src",
     "skills",
     "CHANGELOG.md"
-  ]
+  ],
+  "optionalDependencies": {
+    "typescript": "^6.0.3",
+    "typescript-language-server": "^5.3.0"
+  }
 }

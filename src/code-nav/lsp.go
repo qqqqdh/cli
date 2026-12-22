@@ -271,7 +271,11 @@ func runLanguageQuery(ctx context.Context, cmd *exec.Cmd, dir, file, language, s
 	workspace := object{"uri": uri, "name": filepath.Base(dir)}
 	t := lspTransport{in, bufio.NewReader(out), workspace}
 	caps := object{"workspace": object{"workspaceFolders": true}, "general": object{"positionEncodings": []string{"utf-16"}}}
-	if _, err = t.request(1, "initialize", object{"processId": os.Getpid(), "rootUri": uri, "workspaceFolders": []object{workspace}, "capabilities": caps}); err != nil {
+	init := object{"processId": os.Getpid(), "rootUri": uri, "workspaceFolders": []object{workspace}, "capabilities": caps}
+	if strings.HasPrefix(language, "typescript") || strings.HasPrefix(language, "javascript") {
+		init["initializationOptions"] = object{"tsserver": object{"useSyntaxServer": "never"}, "disableAutomaticTypingAcquisition": true}
+	}
+	if _, err = t.request(1, "initialize", init); err != nil {
 		return nil, err
 	}
 	if err = t.write(object{"method": "initialized", "params": object{}}); err != nil {

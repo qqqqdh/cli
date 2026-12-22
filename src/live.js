@@ -4,22 +4,24 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {stripVTControlCharacters as clean} from 'node:util';
 import {CONFIG_DIR} from './config.js';
+import {checkLaunch} from './runtime.js';
 import {permit,mask} from './guard.js';
 import {executable,invocation} from './providers.js';
 import {readOnlyCodexArgs} from './readOnlyCodex.js';
 import {meter,reserve} from './usage.js';
 
 export class Live {
-  constructor(provider,model,command){
+  constructor(provider,model,command,effort){
     if(!['codex','claude','antigravity'].includes(provider))throw Error('/live claude|codex|antigravity 요청');
-    Object.assign(this,{provider,model,command});
+    Object.assign(this,{provider,model,command,effort});
   }
   async open(signal){
     const provider=this.provider;
     const [cmd,...prefix]=this.command??executable(provider);
+    if(!this.command)await checkLaunch(provider,cmd,prefix,signal);
     const cwd=path.join(CONFIG_DIR,'provider-workspaces',provider);
     fs.mkdirSync(cwd,{recursive:true,mode:0o700});
-    let args=invocation(provider,{access:'model',model:this.model,prompt:''}).args;
+    let args=invocation(provider,{access:'model',model:this.model,effort:this.effort,prompt:''}).args;
     if(provider==='claude'){
       args[args.indexOf('--output-format')+1]='stream-json';
       args.push('--verbose','--include-partial-messages','--input-format','stream-json');
@@ -47,7 +49,7 @@ export class Live {
     const text=this.pending.text;
     if(this.provider==='claude')this.send({type:'user',message:{role:'user',content:text}});
     else if(this.provider==='antigravity')this.send({event:'user',message:{content:text}});
-    else this.send({id:++this.seq,method:'turn/start',params:{threadId:this.thread,input:[{type:'text',text}]}});
+    else this.send({id:++this.seq,method:'turn/start',params:{threadId:this.thread,effort:this.effort,input:[{type:'text',text}]}});
   }
   event(e){
     const t=this.pending,p=e.params;

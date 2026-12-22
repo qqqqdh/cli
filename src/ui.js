@@ -17,7 +17,14 @@ export const bgRed = wrap('48;5;52', 49);
 export const bgGreen = wrap('48;5;22', 49);
 
 export const write = (s) => process.stdout.write(s);
-export const println = (s = '') => process.stdout.write(s + '\n');
+export const println = (s = '') => {
+  process.stdout.scrollback?.append(s);
+  if(process.stdout.scrollback?.offset)return true;
+  if(process.stdout.chatDock)process.stdout.write('\x1b[J');
+  const ok=process.stdout.write(s+'\n');
+  process.stdout.chatDock?.();
+  return ok;
+};
 
 export function truncate(s, max) {
   s = String(s ?? '');
@@ -86,6 +93,7 @@ export function spinner(text) {
   let i = 0;
   const start = Date.now();
   const render = () => {
+    if(process.stdout.scrollback?.offset)return;
     const secs = ((Date.now() - start) / 1000).toFixed(0);
     const width = Math.max(12, (process.stdout.columns || 80) - 1);
     const tail = '  ' + secs + 's · Esc 중단';
@@ -98,7 +106,7 @@ export function spinner(text) {
     set(t) { text = t; },
     stop() {
       clearInterval(timer);
-      process.stdout.write('\r\x1b[2K');
+      if(!process.stdout.scrollback?.offset)process.stdout.write('\r\x1b[2K');
     },
   };
 }

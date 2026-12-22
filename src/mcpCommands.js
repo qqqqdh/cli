@@ -1,7 +1,7 @@
 // `ollacode mcp …` and the REPL's `/mcp …` share this handler.
 import { loadConfig, updateConfigFile } from './config.js';
 import { PRESETS, addServer, discoverImports, parseAddArgs, removeServer, setServerDisabled } from './mcpConfig.js';
-import { bold, cyan, gray, green, red, yellow, println, oneLine } from './ui.js';
+import { bold, cyan, gray, green, red, yellow, println, padEnd, oneLine } from './ui.js';
 
 export const MCP_HELP = `${bold('MCP 명령')}
   mcp                                   서버 상태 목록
@@ -68,7 +68,7 @@ export async function runMcpCommand(argv, { cwd, config, mcp, onChange = () => {
     case 'presets':
       for (const [name, p] of Object.entries(PRESETS)) {
         const added = config.mcpServers[name] ? green(' (추가됨)') : '';
-        println(`  ${cyan(name.padEnd(20))} ${p.description}${added}`);
+        println(`  ${cyan(padEnd(name,20))} ${p.description}${added}`);
       }
       return println(gray('\n  추가: mcp add <프리셋이름>'));
     case 'add': {

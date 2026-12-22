@@ -28,8 +28,8 @@ export function answerStream(print){
   };
 }
 export class EditSession {
-  constructor(provider,model,live=new Live(provider,model)){
-    this.live=live;
+  constructor(provider,model,live,effort){
+    this.live=live??new Live(provider,model,undefined,effort);
     this.reset();
   }
   reset(){this.live.close();this.prefix=[];this.tools='';}

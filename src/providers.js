@@ -1,3 +1,4 @@
+import {isolation,containerCommand,checkLaunch} from './runtime.js';
 import {permit,mask} from './guard.js';
 import { meter,reserve } from './usage.js';
 import { spawn } from 'node:child_process';
@@ -16,7 +17,8 @@ export function checkProvider(name) {
 }
 
 // Do not pass prompts or model names through cmd.exe, even for npm installations.
-export function executable(provider) {
+export function executable(provider,access='model',cwd) {
+  if(isolation()==='docker')return containerCommand(provider,access,cwd);
   const name = binaries[provider];
   if (process.platform !== 'win32') return [name];
   const directories = process.env.PATH.split(path.delimiter).filter(Boolean);
@@ -33,8 +35,13 @@ export function executable(provider) {
 }
 
 // access: "model" uses Ollacode's own tool loop; Duo uses native workspace access.
-export function invocation(provider, { model, access, prompt, timeoutMs = 180_000 }) {
+export function invocation(provider, { model, effort, access, prompt, timeoutMs = 180_000 }) {
   const select = model ? ['--model', model] : [];
+  if (effort) {
+    if (!/^(none|minimal|low|medium|high|xhigh|max|ultra|persistent)$/.test(effort)) throw Error('잘못된 추론 수준');
+    if (provider === 'codex') select.push('-c','model_reasoning_effort='+JSON.stringify(effort));
+    else select.push('--effort',effort);
+  }
   const edit = access === 'edit';
   if (provider === 'codex') {
     const tools = access === 'model' ? ['--ignore-user-config', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"'] : [];
@@ -77,12 +84,15 @@ function collect(provider, state, line) {
   }
 }
 
-export async function runCli(provider, { prompt, model, cwd, access = 'model', signal, timeoutMs = 180_000 }) {
+export async function runCli(provider, { prompt, model, effort, cwd, access = 'model', signal, timeoutMs = 180_000 }) {
+  if (model && typeof model==='object') ({model,effort}=model);
   permit(provider,access);
   prompt=mask(prompt);
-  const [command, ...prefix] = executable(provider);
+  const [command, ...prefix] = executable(provider,access,cwd);
+  await checkLaunch(provider,command,prefix,signal);
   const release=reserve(prompt);
-  const { args, input } = invocation(provider, { prompt, model, access, timeoutMs });
+  try{
+  const { args, input } = invocation(provider, { prompt, model, effort, access, timeoutMs });
   const timeout = AbortSignal.timeout(timeoutMs);
   signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   signal.throwIfAborted();
@@ -94,7 +104,7 @@ export async function runCli(provider, { prompt, model, cwd, access = 'model', s
     cwd = path.join(CONFIG_DIR, 'provider-workspaces', provider);
     fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
   }
-  return new Promise((resolve, reject) => {
+  return await new Promise((resolve, reject) => {
     const proc = spawn(command, [...prefix, ...args], {
       cwd, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, OLLACODE_DUO_CHILD: '1' },
@@ -135,6 +145,7 @@ export async function runCli(provider, { prompt, model, cwd, access = 'model', s
     if (provider === 'antigravity') proc.stdin.write(input, 'utf8');
     else proc.stdin.end(input, 'utf8');
   });
+  }finally{release();}
 }
 
 // A tool request is a proposal. The Agent validates the tool name, shows the diff
@@ -152,7 +163,7 @@ export async function* cliChat(provider, options, cwd) {
     ?await options.session.request(options.messages,tools,contract,part=>{
       if(options.preview){shown+=part;options.preview(part);}
     },options.signal)
-    :await runCli(provider,{prompt,model:options.model,cwd,signal:options.signal});
+    :await runCli(provider,{prompt,model:options.model,effort:options.effort,cwd,signal:options.signal});
   let message = { content: text };
   if (tools.length) {
     const unwrapped = text.replace(/^\x60{3}(?:json)?\s*\n([\s\S]*?)\n\x60{3}$/i, '$1');

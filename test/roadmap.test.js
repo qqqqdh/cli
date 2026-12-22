@@ -41,13 +41,28 @@ test('1.2 one goal leads to three worktrees with review and shared report',async
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'});
   git('init','-q');git('-c','user.name=fixture','-c','user.email=x@example.org','commit','--allow-empty','-qm','base');
   const {team}=await import('../src/team.js');
-  const run=async(name,{cwd,prompt,access})=>{
+  const models={claude:{model:'sonnet',effort:'high'},codex:{model:'gpt-test',effort:'low'},antigravity:{model:'neo-medium',effort:'medium'}};
+  const calls=[];
+  const run=async(name,{cwd,prompt,access,model,effort})=>{
+    assert.deepEqual({model,effort},models[name]);
+    calls.push([name,access]);
     if(access==='read')return {text:name==='claude'?JSON.stringify({claude:{task:'a',after:[]},codex:{task:'b',after:['claude']},antigravity:{task:'c',after:[]}}):'TEAM_APPROVED'};
     if(name==='codex')assert.match(prompt,/API signature/);
     fs.writeFileSync(path.join(cwd,name),'ok\n');
     return {text:'API signature\nTEAM_OK'};
   };
-  const result=await team(root,'auto implement tags',{run,confirm:async()=>true});
+  const confirm=async(title,diff,detail)=>{
+    for(const [name,{model,effort}] of Object.entries(models))
+      assert.ok(detail.some(line=>line.includes(name)&&line.includes(model)&&line.includes(effort)));
+    return true;
+  };
+  const result=await team(root,'auto implement tags',{run,models,confirm});
+  assert.equal(calls.length,5);
+  assert.deepEqual(calls[0],['claude','read']);
+  assert.deepEqual(calls.at(-1),['codex','read']);
+  const shown=await team(root,'show '+result.slice(0,12));
+  assert.match(shown,/통합 · 검토 · codex · gpt-test · 추론 low/);
+  assert.match(shown,/편집 · antigravity · neo-medium · 추론 medium/);
   assert.match(result,/적용 대기/);
   assert.equal(git('status','--porcelain'),'');
 });
@@ -324,4 +339,15 @@ test('2.0.10 shared Git writes serialize, propagate errors and respect cancellat
   assert.equal(a.reason.message,'locked');
   assert.equal(b.value,2);
   assert.equal(c.reason.name,'AbortError');
+});
+test('2.0.13 restart dispatches an interrupted queued task once',async()=>{
+ const {storage}=await import('../src/trust.js');
+ const dir=fs.mkdtempSync(path.join(home,'restart-'));
+ const id=await service(dir,'submit a | b | c');
+ const f=path.join(storage(dir,'service'),id+'.json');
+ fs.writeFileSync(f,JSON.stringify({...JSON.parse(fs.readFileSync(f)),state:'진행'}));
+ let runs=0;
+ await serve(dir,{},async()=>{runs++;await service(dir,'stop');},3000);
+ assert.equal(runs,1);
+ assert.equal(JSON.parse(fs.readFileSync(f)).recovered,true);
 });

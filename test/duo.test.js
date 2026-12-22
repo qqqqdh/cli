@@ -89,6 +89,10 @@ test('print mode uses the selected CLI for both sides of a real Ollacode tool ca
     ? path.join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js') : path.join(bin, 'codex');
   fs.mkdirSync(path.dirname(executable), { recursive: true });
   fs.writeFileSync(executable, `#!/usr/bin/env node
+if(process.argv.includes('--help')){
+ console.log('--model --json --sandbox --ephemeral');
+ process.exit(0);
+}
 let input = '';
 process.stdin.setEncoding('utf8').on('data', (s) => { input += s; }).on('end', () => {
   const request = JSON.parse(input.trim().split('\\n').at(-1));

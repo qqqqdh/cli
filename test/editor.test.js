@@ -133,3 +133,24 @@ test('approval preview counts and identifies line-ending changes including mixed
   const ordinary = renderDiff('a\r\n', 'b\r\n');
   assert.ok(ordinary.fullLines.every(line => !line.includes('[CRLF]')));
 });
+
+test('16 F1 and Ctrl+O keep Korean draft and restore dock after resize',async t=>{
+ const {editor,key,screen}=terminal(t);
+ const result=editor.readLine({prompt:()=>'> ',history:[],header:()=>['club · F1 홈'],
+   onHome:()=>editor.viewLines('홈',['/team','/mode']),onLogs:()=>editor.viewLines('기록',['read_file'])});
+ key('동아리 작업');
+ editor.dispatch('',{name:'f1'});assert.match(screen(),/\/team/);
+ editor.dispatch('',{name:'escape'});
+ editor.out.columns=42;editor.out.emit('resize');
+ assert.match(screen(),/F1 홈/);
+ key('\x0f');assert.match(screen(),/read_file/);
+ editor.dispatch('',{name:'escape'});key('\r');
+ assert.equal(await result,'동아리 작업');
+});
+
+test('16 fast Korean input after Esc keeps first syllable',async t=>{
+ const {editor,key}=terminal(t);
+ const result=editor.readLine({prompt:()=>'> ',history:[]});
+ key('\x1b');await new Promise(r=>setTimeout(r,120));
+ key('동아리 작업');key('\r');assert.equal(await result,'동아리 작업');
+});

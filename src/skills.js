@@ -51,6 +51,18 @@ export class SkillRegistry {
     ].filter(d=>d.source!=='project'||trusted(this.cwd));
   }
 
+  create(name) {
+    if(!/^[a-z][a-z0-9-]{1,47}$/.test(name)||this.get(name)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(name))throw Error('영문 소문자, 숫자, 하이픈으로 고유 이름 지정 (2~48자)');
+    fs.mkdirSync(USER_SKILLS,{recursive:true,mode:0o700});
+    if(fs.lstatSync(USER_SKILLS).isSymbolicLink())throw Error('스킬 폴더 링크 거부');
+    const dir=path.join(USER_SKILLS,name);
+    fs.mkdirSync(dir,{mode:0o700});
+    const file=path.join(dir,'SKILL.md');
+    fs.writeFileSync(file,'---\nname: '+name+'\ndescription: 변경 사항 검토\n---\n다음 범위의 변경을 검토하고 근거와 테스트 방법을 제시하세요. 파일은 수정하지 마세요.\n\n$ARGUMENTS\n',{flag:'wx',mode:0o600});
+    this.reload();
+    return file;
+  }
+
   reload() {
     /** @type {Map<string, {name, description, argumentHint, dir, file, source, core}>} */
     this.skills = new Map();
@@ -120,7 +132,7 @@ export class SkillRegistry {
   /** Full instructions for the model, with $ARGUMENTS substituted. */
   render(skill, args = '') {
     const { body } = parseFrontmatter(fs.readFileSync(skill.file, 'utf8'));
-    const text = body.includes('$ARGUMENTS') ? body.replaceAll('$ARGUMENTS', args) : body;
+    const text = body.includes('$ARGUMENTS') ? body.replaceAll('$ARGUMENTS', () => args) : body;
     return `<skill name="${skill.name}" dir="${skill.dir}">\n` +
       `(Files referenced by this skill are relative to ${skill.dir}; read them with read_file when needed.)\n\n` +
       `${text.trim()}\n</skill>`;

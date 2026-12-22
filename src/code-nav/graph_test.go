@@ -28,3 +28,14 @@ func TestGoGraphSourceLocations(t *testing.T) {
 		t.Fatalf("%s %v", calls, err)
 	}
 }
+
+func TestExactPackageSymbolsAtScale(t *testing.T) {
+	var g sourceGraph
+	for i := 0; i < 2000; i++ {
+		g.addFile("part.go", "package demo\nconst PrefixTarget=1\nvar TargetSuffix int")
+	}
+	g.addFile("last.go", "package demo\nconst Target=1\nvar A, Value int")
+	if !strings.Contains(g.definitions("target", 1), "last.go:2  const  Target") || !strings.Contains(g.definitions("Value", 1), "last.go:3  var  Value") {
+		t.Fatal("exact symbol missing")
+	}
+}

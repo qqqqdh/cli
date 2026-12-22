@@ -6,7 +6,7 @@ import {promisify,stripVTControlCharacters as clean} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {mask,restrictTool} from './guard.js';
 const exec=promisify(execFile);
-export const image='node:24-bookworm-slim';
+export const image='node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202';
 
 export function dockerArgs(dir,relative,name){
   if(dir.includes(','))throw Error('임시 경로에 쉼표를 사용할 수 없습니다.');

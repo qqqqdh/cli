@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {cleanEnv} from './permissions.js';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -35,6 +36,7 @@ function npm(){
 }
 export function authenticate(bytes,hash,key,signature){
   if(!/^[\da-f]{64}$/i.test(hash)||digest(bytes)!==hash.toLowerCase())throw Error('SHA-256 불일치');
+  if(!key||!signature)throw Error('배포 공개키와 서명이 필요합니다.');
   if(key){
     const pub=createPublicKey(key);
     if(pub.asymmetricKeyType!=='ed25519'||!verify(null,bytes,pub,Buffer.from(signature,'base64')))throw Error('배포 서명 오류');
@@ -42,18 +44,19 @@ export function authenticate(bytes,hash,key,signature){
 }
 function install(s,archive,hash,channel){
   const bytes=fs.readFileSync(archive);
-  authenticate(bytes,hash,s.channel&&channel?s.channel.key:null,channel?.signature);
+  if(channel)authenticate(bytes,hash,s.channel?.key,channel.signature);
+  else if(!/^[a-f0-9]{64}$/i.test(hash)||digest(bytes)!==hash.toLowerCase())throw Error('SHA-256 불일치');
   const key=randomUUID(),dir=path.join(root,key);
   fs.mkdirSync(dir,{mode:0o700});
   const tgz=path.join(dir,'bundle.tgz');
   fs.writeFileSync(tgz,bytes,{flag:'wx'});
   try{
-    const opts={cwd:dir,windowsHide:true,encoding:'utf8',timeout:150000,stdio:'pipe'};
+    const opts={env:cleanEnv(dir),cwd:dir,windowsHide:true,encoding:'utf8',timeout:150000,stdio:'pipe'};
     execFileSync(process.execPath,[npm(),'install','--prefix',dir,'--ignore-scripts','--no-audit','--no-fund','--prefer-offline',tgz],opts);
     const dest=location(key),v=version(dest);
     if(!valid(v)||channel&&(v!==channel.version||!newer(v,version(location(s.active)))))throw Error('배포 버전 확인 실패');
     const probe=path.join(dest,'bin','ollacode.js');
-    const env={...process.env,HOME:dir,USERPROFILE:dir};
+    const env=cleanEnv(dir);
     for(const [arg,word] of [['--version',v],['collab','duo-mcp']]){
       if(!fs.existsSync(path.join(dest,'src','index.js'))||!execFileSync(process.execPath,[probe,arg],{...opts,env,timeout:20000}).includes(word))throw Error('설치 후 검사 실패');
     }
@@ -77,17 +80,21 @@ export function update([action='status',arg,hash]=[]){
       store({...s,channel:{file:path.resolve(arg),key},checked:0});return '자동 업데이트 설정 완료';
     }
     if(action==='github'){
-      store({...s,channel:{file:'GitHub qqqqdh/cli',github:true},checked:0});
+      if(!arg)return 'GitHub 자동 설치에는 신뢰한 공개키가 필요합니다. update github 공개키.pem';
+      const key=fs.readFileSync(arg,'utf8');
+      if(!key.trim().startsWith('-----BEGIN PUBLIC KEY-----')||createPublicKey(key).asymmetricKeyType!=='ed25519')throw Error('Ed25519 공개키 필요');
+      store({...s,channel:{file:'GitHub qqqqdh/cli',github:true,key},checked:0});
       return 'GitHub 정식 릴리스 채널 설정 완료 · update check로 확인하세요.';
     }
     if(action==='off'){delete s.channel;store(s);return '자동 업데이트 꺼짐';}
     if(action==='check'&&s.channel){
       if(s.channel.github){
+        if(!s.channel.key)throw Error('update github 공개키.pem 으로 재설정하세요.');
         const stage=fs.mkdtempSync(path.join(root,'fetch-'));
         try{
           const current=version(location(s.active));
           const helper=fileURLToPath(new URL('./channel.js',import.meta.url));
-          const manifest=JSON.parse(execFileSync(process.execPath,[helper,current],{cwd:stage,windowsHide:true,timeout:90000,encoding:'utf8',stdio:'pipe'}));
+          const manifest=JSON.parse(execFileSync(process.execPath,[helper,current],{env:cleanEnv(stage),cwd:stage,windowsHide:true,timeout:90000,encoding:'utf8',stdio:'pipe'}));
           if(!newer(manifest.version,current)){store({...s,checked:Date.now()});return '최신 상태';}
           return install(s,path.join(stage,manifest.name),manifest.sha256,manifest);
         }catch(e){store({...s,checked:Date.now()});throw e;}

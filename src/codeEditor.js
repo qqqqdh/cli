@@ -12,7 +12,7 @@ export function openBuffer(cwd, name) {
     const stat = fs.lstatSync(file, { throwIfNoEntry:false });
     if (parent.split(path.sep)[0] === '..' || path.isAbsolute(parent) || (stat && !stat.isFile()))
       throw Error('프로젝트 내부의 일반 파일만 편집할 수 있습니다.');
-    if (stat?.size > 1024*1024) throw Error('편집 한도는 1 MiB입니다.');
+    if (stat?.size > 8*1024*1024) throw Error('편집 한도는 8 MiB입니다.');
     return stat;
   }
   let bytes = check() ? fs.readFileSync(file) : null;
@@ -25,7 +25,7 @@ export function openBuffer(cwd, name) {
     const stat = check();
     if (bytes ? !stat || !bytes.equals(fs.readFileSync(file)) : stat) throw Error('외부 변경 감지 · 저장을 중단했습니다.');
     const next = Buffer.from(bom + text.replaceAll('\n', eol));
-    if (next.length > 1024*1024) throw Error('편집 한도는 1 MiB입니다.');
+    if (next.length > 8*1024*1024) throw Error('편집 한도는 8 MiB입니다.');
     const temp = file + '.' + randomUUID();
     fs.writeFileSync(temp, next, { flag:'wx', mode:stat?.mode });
     try { fs.renameSync(temp,file); } finally { fs.rmSync(temp,{force:true}); }
@@ -53,7 +53,7 @@ export async function editFile(editor, cwd, name) {
   const history = [];
   const before = editor.handler, redraw = editor.redraw;
   const chars = () => Array.from(rows[y]);
-  const height = () => Math.max(1,(editor.out.rows || 24)-4);
+  const height = () => Math.max(1,(editor.bodyRows || editor.out.rows || 24)-4);
   function paint() {
     const width=editor.cols-1, h=height();
     top=Math.max(0,Math.min(y,Math.max(top,y-h+1)));
@@ -66,7 +66,7 @@ export async function editFile(editor, cwd, name) {
       for (const c of s) { if (n>=cut) break; n+=strWidth(c); i+=c.length; }
       return s.slice(i);
     };
-    const lines=rows.slice(top,top+h).map((s,i)=>gray(String(top+i+1).padStart(gutter-2)+'  ')+fitWidth(highlight(crop(clean(s))),width-gutter));
+    const lines=rows.slice(top,top+h).map((s,i)=>gray(String(top+i+1).padStart(gutter-2)+'  ')+fitWidth(highlight(crop(clean(s)).slice(0,width*4)),width-gutter));
     editor.draw([cyan(fitWidth(clean(name)+'  '+(doc.text===rows.join('\n')?'':'● ')+(y+1)+':'+(x+1),width)),
       ...lines,gray(fitWidth(mode?mode+' › '+clean(query):message || 'Ctrl+S 저장 · Ctrl+Z 취소 · Ctrl+F 검색 · Ctrl+G 줄 · Esc 닫기',width))],1+y-top,gutter+strWidth(crop(prefix)));
   }
@@ -100,6 +100,10 @@ export async function editFile(editor, cwd, name) {
           else if (k.name==='end') x=a.length;
           else if (k.name==='left') { if (x) x--; else if (y) { y--; x=chars().length; } }
           else if (k.name==='right') { if (x<a.length) x++; else if (y<rows.length-1) { y++; x=0; } }
+          else if(k.name==='wheel'){
+            y=Math.min(rows.length-1,Math.max(0,y-k.delta));
+            x=Math.min(x,chars().length);
+          }
           else if (['up','down','pageup','pagedown'].includes(k.name)) {
             y=Math.min(rows.length-1,Math.max(0,y+(k.name.endsWith('up')?-1:1)*(k.name.startsWith('page')?height():1)));
             x=Math.min(x,chars().length);
@@ -108,7 +112,7 @@ export async function editFile(editor, cwd, name) {
               !k.ctrl&&!k.meta&&s&&s>=' '?s:null;
             if (insert==null && !['backspace','delete'].includes(k.name)) return;
             history.push({rows:rows.slice(),y,x});
-            if (history.length>80) history.shift();
+            while(history.length>Math.max(1,Math.min(80,Math.floor(2000000/rows.length))))history.shift();
             if (k.name==='backspace') {
               if (x) { a.splice(--x,1); rows[y]=a.join(''); }
               else if (y) { const line=rows.splice(y--,1)[0]; x=chars().length; rows[y]+=line; }

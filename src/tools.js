@@ -1,12 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import {shell,readText} from './bounded.js';
+import {safePath} from './permissions.js';
 import { serverMeta } from './mcpConfig.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__', '.next']);
 
-const resolvePath = (ctx, p) => path.resolve(ctx.cwd, p ?? '.');
-const readIfExists = (p) => fs.readFile(p, 'utf8').catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+const resolvePath = (ctx, p) => safePath(ctx.cwd, p ?? '.');
+const readIfExists = (p) => readText(p).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
 
 /**
  * Built-in tools. `readOnly` tools run without asking for permission.
@@ -29,7 +30,7 @@ export const builtinTools = [
     readOnly: true,
     preview: (a) => a.path,
     async run(a, ctx) {
-      const text = await fs.readFile(resolvePath(ctx, a.path), 'utf8');
+      const text = await readText(resolvePath(ctx, a.path));
       const lines = text.split(/\r?\n/);
       const start = Math.max(1, a.offset ?? 1);
       // Fast mode reads less by default: every line read has to be processed again on later turns.
@@ -82,11 +83,23 @@ export const builtinTools = [
     preview: (a) => a.path,
     async plan(a, ctx) {
       const p = resolvePath(ctx, a.path);
-      const text = await fs.readFile(p, 'utf8');
-      const count = text.split(a.old_string).length - 1;
+      const text = await readText(p);
+      if (!a.old_string) throw Error('old_string must not be empty');
+      // Normalize multiline searches only when the file has a consistent convention.
+      const first=text.match(/\r\n|\n/)?.[0];
+      const uniform=first && !(first==='\n'?text.includes('\r\n'):/(?<!\r)\n/.test(text));
+      const adapt=(s,eol)=>eol?s.replace(/\r?\n/g,eol):s;
+      const search=uniform?adapt(a.old_string,first):a.old_string;
+      const parts=text.split(search);
+      const count = parts.length - 1;
       if (count === 0) throw new Error('old_string not found in file');
       if (count > 1 && !a.replace_all) throw new Error(`old_string matches ${count} times; add context or set replace_all`);
-      const after = a.replace_all ? text.split(a.old_string).join(a.new_string) : text.replace(a.old_string, () => a.new_string);
+      const after=uniform || !first ? parts.join(adapt(a.new_string,first)) :
+        parts.map((piece,i)=>{
+          if(!i)return piece;
+          const local=search.match(/\r\n|\n/)?.[0] ?? piece.match(/\r\n|\n/)?.[0] ?? first;
+          return adapt(a.new_string,local)+piece;
+        }).join('');
       return { path: p, before: text, after, count };
     },
     async run(a, ctx) {
@@ -126,11 +139,13 @@ export const builtinTools = [
     readOnly: true,
     preview: (a) => a.pattern,
     async run(a, ctx) {
+      if(path.isAbsolute(a.pattern)||a.pattern.includes('..')||a.pattern.includes(':'))throw Error('작업 폴더 내부 패턴만 허용');
       const out = [];
       for await (const f of fs.glob(a.pattern, {
         cwd: resolvePath(ctx, a.path),
         exclude: (f) => SKIP_DIRS.has(path.basename(f)),
       })) {
+        try{safePath(resolvePath(ctx,a.path),f);}catch{continue;}
         out.push(f.replaceAll('\\', '/'));
         if (out.length >= 300) break;
       }
@@ -158,11 +173,12 @@ export const builtinTools = [
       const hits = [];
       const visit = async (p) => {
         if (hits.length >= 200) return;
-        const st = await fs.stat(p);
+        try{safePath(ctx.cwd,p);}catch{return;}
+        const st = await fs.lstat(p);
         if (st.isDirectory()) {
           for (const e of await fs.readdir(p)) if (!SKIP_DIRS.has(e)) await visit(path.join(p, e));
         } else if (st.size < 2_000_000) {
-          const text = await fs.readFile(p, 'utf8');
+          const text = await readText(p);
           if (text.includes('\0')) return; // binary
           text.split(/\r?\n/).forEach((line, i) => {
             if (hits.length < 200 && re.test(line)) hits.push(`${path.relative(ctx.cwd, p)}:${i + 1}: ${line.slice(0, 300)}`);
@@ -192,18 +208,7 @@ export const builtinTools = [
       const [cmd, args] = process.platform === 'win32'
         ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${a.command}`]]
         : ['bash', ['-lc', a.command]];
-      return new Promise((resolve, reject) => {
-        const child = spawn(cmd, args, { cwd: ctx.cwd, signal: ctx.signal, windowsHide: true });
-        let out = '';
-        child.stdout.on('data', (d) => (out += d));
-        child.stderr.on('data', (d) => (out += d));
-        const timer = setTimeout(() => child.kill(), a.timeout_ms ?? 120_000);
-        child.on('error', (e) => { clearTimeout(timer); reject(e); });
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          resolve({ text: `${out.trim() || '(no output)'}\n[exit code ${code}]`, isError: code !== 0 });
-        });
-      });
+      return shell(cmd,args,ctx,a.timeout_ms);
     },
   },
 ];

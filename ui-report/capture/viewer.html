@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+<style>body{margin:0;background:#1e1e1e;padding:12px}#t{display:inline-block}#label{color:#aaa;font:12px monospace;margin-bottom:6px}</style>
+</head><body><div id="label"></div><div id="t"></div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="data.js"></script>
+<script>
+const q=new URLSearchParams(location.search);const run=RUNS[q.get('run')||'run'];
+const m=run.marks.find(x=>x.name===q.get('mark'))||run.marks.at(-1);
+document.getElementById('label').textContent=(q.get('run')||'run')+' · '+m.name;
+const term=new Terminal({cols:run.cols,rows:run.rows,fontFamily:'Consolas, "D2Coding", "Malgun Gothic", monospace',fontSize:14,theme:{background:'#0c0c0c'},scrollback:2000,convertEol:true});
+term.open(document.getElementById('t'));
+term.write(run.data.slice(0,m.offset),()=>{window.READY=true;});
+window.term=term;
+</script></body></html>

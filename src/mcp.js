@@ -125,7 +125,7 @@ export class McpManager {
         transport = new StdioClientTransport({
           command,
           args: config.args ?? [],
-          env: { ...getDefaultEnvironment(), ...process.env, ...(config.env ?? {}) },
+          env: { ...getDefaultEnvironment(), ...(config.env ?? {}) },
           cwd: config.cwd,
           stderr: 'pipe',
         });

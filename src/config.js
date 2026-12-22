@@ -17,6 +17,7 @@ export function duoStageTimeout(ms) {
 export const DEFAULT_CONFIG = {
   provider: 'ollama',
   providerModels: {},
+  providerEfforts: {},
   model: 'llama3.1:8b',
   ollamaHost: process.env.OLLAMA_HOST
     ? normalizeHost(process.env.OLLAMA_HOST)
@@ -91,14 +92,15 @@ export function loadConfig(cwd, { initializeUser = true } = {}) {
     fs.writeFileSync(USER_CONFIG, JSON.stringify(DEFAULT_CONFIG, null, 2));
   }
   const project = trusted(cwd) ? readJson(projectConfigPath(cwd)) : null;
-  if (project) delete project.permissionMode;
+  if (project) { delete project.permissionMode; delete project.restricted; }
   const layers = [readJson(USER_CONFIG), project];
   const config = structuredClone(DEFAULT_CONFIG);
   for (const layer of layers) {
     if (!layer) continue;
-    const { mcpServers, providerModels, ...rest } = layer;
+    const { mcpServers, providerModels, providerEfforts, ...rest } = layer;
     Object.assign(config, rest);
     Object.assign(config.providerModels, providerModels);
+    Object.assign(config.providerEfforts, providerEfforts);
     if (mcpServers) {
       for (const [name, srv] of Object.entries(mcpServers)) {
         if (srv === null) delete config.mcpServers[name];
@@ -114,8 +116,11 @@ export function loadConfig(cwd, { initializeUser = true } = {}) {
       continue;
     }
     if (srv.builtin !== 'code-nav') continue;
-    srv.env = { ...srv.env, OLLACODE_NODE: process.execPath,
-      OLLACODE_JS_LSP: fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs')) };
+    srv.env = { ...srv.env, OLLACODE_NODE: process.execPath };
+    try{
+      import.meta.resolve('typescript');
+      srv.env.OLLACODE_JS_LSP=fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs'));
+    }catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
     const name = `code-nav-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`;
     const executable = fileURLToPath(new URL('../bin/' + name, import.meta.url));
     if (fs.existsSync(executable)) {
@@ -142,4 +147,18 @@ export function updateConfigFile(scope, cwd, mutate) {
 
 export function saveUserConfigPatch(patch) {
   updateConfigFile('user', null, (c) => Object.assign(c, patch));
+}
+
+export function workerModels(config) {
+  return Object.fromEntries(Object.entries(config.providerModels).map(([name,model])=>{
+    const effort=config.providerEfforts?.[name];
+    return [name, effort && model ? {model,effort} : model];
+  }));
+}
+
+export function saveModelChoice(provider,model,effort) {
+  updateConfigFile('user',null,c=>{
+    (c.providerModels??={})[provider]=model;
+    (c.providerEfforts??={})[provider]=effort;
+  });
 }

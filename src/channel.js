@@ -38,6 +38,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   if(process.argv[2]!==release.version){
     const bytes=await download(release.url,release.size);
     if(bytes.length!==release.size||createHash('sha256').update(bytes).digest('hex')!==release.sha256)throw Error('다운로드 무결성 검사 실패');
+    release.signature=(await download(release.url+'.sig',1024)).toString().trim();
     fs.writeFileSync(release.name,bytes,{flag:'wx'});
   }
   console.log(JSON.stringify(release));

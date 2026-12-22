@@ -186,3 +186,61 @@ test('team recovers an agy command denial once and blocks unreviewed edits',asyn
   await team(root,'apply '+id,opts);
   assert.equal(fs.readFileSync(path.join(root,'codex'),'utf8').trim(),'changed after review');
 });
+
+test('2.0.12 retry only failed worker and apply only approved file',async()=>{
+  const root=repo(),counts={};
+  const opts={confirm:async()=>true,run:async(name,{cwd,access})=>{
+    if(access==='read')return {text:'TEAM_APPROVED'};
+    counts[name]=(counts[name]||0)+1;
+    if(name==='claude'&&counts[name]===1)throw Error('test interruption');
+    fs.writeFileSync(path.join(cwd,name),'ok\n');
+    return {text:'TEAM_OK',usage:{input_tokens:11,output_tokens:2}};
+  }};
+  await assert.rejects(team(root,'start a | b | c',opts),/interruption/);
+  const id=(await team(root)).split(' ')[0];
+  await assert.rejects(team(root,'retry '+id+' codex',opts),/실패한모델/);
+  await team(root,'retry '+id+' claude',opts);
+  assert.deepEqual(counts,{claude:2,codex:1,antigravity:1});
+  await team(root,'finish '+id,opts);
+  await team(root,'review '+id,opts);
+  const command='apply '+id+' --pick';
+  await assert.rejects(team(root,command,{...opts,chooseFiles:()=>'+forged'}),/불일치/);
+  await team(root,command,{...opts,chooseFiles:patch=>patch.split(/(?=^diff --git )/m).find(p=>p.startsWith('diff --git a/codex '))});
+  assert.equal(git(root,'status','--porcelain'),'?? codex');
+});
+
+test('15 rejected review gets a bounded approved repair, re-review and apply',async()=>{
+ const root=repo();let reviews=0,repairs=0;
+ const options={repair:true,confirm:async()=>true,run:async(name,{cwd,access})=>{
+   if(access==='read')return {text:++reviews===1?'fix task\nTEAM_REJECTED':'TEAM_APPROVED'};
+   if(path.basename(cwd)==='merged'){repairs++;fs.writeFileSync(path.join(cwd,'claude'),'fixed\n');}
+   else fs.writeFileSync(path.join(cwd,name),'test\n');
+   return {text:'TEAM_OK'};
+ }};
+ const id=(await team(root,'start a | b | c',options)).split(' ')[0];
+ await team(root,'apply '+id,options);
+ assert.equal(fs.readFileSync(path.join(root,'claude'),'utf8').trim(),'fixed');
+ assert.deepEqual([reviews,repairs],[2,1]);
+});
+test('15 only approved hunks reach disk',async()=>{
+ const root=repo();
+ const lines=Array.from({length:40},(_,i)=>'line '+i);
+ fs.writeFileSync(path.join(root,'sample.txt'),lines.join('\n')+'\n');
+ git(root,'add','sample.txt');git(root,'-c','user.name=test','-c','user.email=test@example.org','commit','-m','sample');
+ const options={confirm:async()=>true,run:async(name,{cwd,access})=>{
+   if(access==='read')return {text:'TEAM_APPROVED'};
+   if(name==='claude'){
+     lines[0]='first';lines[35]='second';
+     fs.writeFileSync(path.join(cwd,'sample.txt'),lines.join('\n')+'\n');
+   }else fs.writeFileSync(path.join(cwd,name),'test\n');
+   return {text:'TEAM_OK'};
+ }};
+ const id=(await team(root,'start a | b | c',options)).split(' ')[0];
+ const {splitHunks}=await import('../src/hunks.js');
+ await team(root,'apply '+id+' --pick',{...options,chooseFiles:diff=>{
+   const h=splitHunks(diff.split(/(?=^diff --git )/m).find(x=>x.startsWith('diff --git a/sample.txt ')));
+   return h.header+h.chunks[1];
+ }});
+ const output=fs.readFileSync(path.join(root,'sample.txt'),'utf8');
+ assert.match(output,/second/);assert.doesNotMatch(output,/first/);
+});

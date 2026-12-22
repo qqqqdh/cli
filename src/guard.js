@@ -17,6 +17,8 @@ export function permit(provider,key){
 }
 export function mask(text){
   return text.replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/gi,'[PRIVATE KEY REMOVED]')
+    .replace(/\b(?:eyJ[\w-]+\.[\w-]+\.[\w-]+|xox[baprs]-[\w-]+)\b/g,'[REDACTED]')
+    .replace(/(\b[\w+.-]+:\/\/)[^/\s@]+@/gi,'$1[REDACTED]@')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b/g,'[REDACTED]')
     .replace(/(\bBearer\s+)[a-z0-9._~+/=-]{8,}/gi,'$1[REDACTED]')
     .replace(/(\b(?:[\w-]*api[_-]?key|password|[\w-]*token|client_secret)["']?\s*[:=]\s*["']?)[^"'\s,;}{]{6,}/gi,'$1[REDACTED]');

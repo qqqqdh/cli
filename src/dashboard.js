@@ -17,7 +17,7 @@ export function cards(root,jobs){
       all.push({title:job.id+' '+job.goal,state:job.state,started:job.started,
         ended:['진행','대기'].includes(job.state)?null:job.updated,
         lines:[...Object.values(job.reports),...Object.values(job.errors)]});
-    }catch{continue;}
+    }catch{all.push({title:f,state:'기록 오류',started:0,lines:['작업 기록을 읽을 수 없습니다.']});continue;}
   }
   const store=storage(root,'teams');
   if(fs.existsSync(store))for(const id of fs.readdirSync(store)){
@@ -27,9 +27,9 @@ export function cards(root,jobs){
       for(const [name,task] of Object.entries(data.workers||{})){
         const state=task.error?'실패':task.ended?data.status:'작업 중';
         all.push({title:id+' '+name,state,started:task.started,ended:task.ended,
-          lines:[data.plan?.[name]?.task,task.error,data.reports?.[name],data.reports?.review].filter(Boolean)});
+          lines:[[task.model,task.effort,task.tokens==null?'토큰 —':task.tokens+' 토큰'].filter(Boolean).join(' · '),task.changes,data.plan?.[name]?.task,task.error,data.reports?.[name],data.reports?.review].filter(Boolean)});
       }
-    }catch{ /* A different process may be rotating this task. */ }
+    }catch{all.push({title:id,state:'기록 오류',started:0,lines:['팀 기록을 다시 확인하세요.']});}
   }
   return all.sort((a,b)=>b.started-a.started);
 }
@@ -38,7 +38,7 @@ export function dashboard(editor,root,jobs){
   let index=0,offset=0;
   return new Promise(resolve=>{
     function render(){
-      const list=cards(root,jobs),w=editor.cols-1,h=Math.max(5,(editor.out.rows||24)-1);
+      const list=cards(root,jobs),w=editor.cols-1,h=Math.max(5,editor.bodyRows-1);
       const count=Math.min(list.length,Math.max(1,Math.floor(h/3)));
       index=Math.min(Math.max(0,index),Math.max(0,list.length-1));
       const start=Math.max(0,index-count+1);
@@ -62,6 +62,7 @@ export function dashboard(editor,root,jobs){
       }
       if(k.name==='up'||k.name==='down'){index+=k.name==='up'?-1:1;offset=0;}
       if(k.name==='pageup'||k.name==='pagedown')offset+=k.name==='pageup'?-3:3;
+      if(k.name==='wheel')offset-=k.delta;
       render();
     };
     editor.redraw=render;render();

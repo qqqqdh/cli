@@ -1,11 +1,12 @@
 // A small terminal line editor: live completion menu, multi-line input, history,
 // bracketed paste, wide-character (Korean) aware cursor math, and arrow-key selection prompts.
 import readline from 'node:readline';
+import {mouseInput,Scrollback} from './scrollback.js';
 import { green, red, cyan, gray, fitWidth, strWidth, stripAnsi, padEnd, charWidth } from './ui.js';
 
 const MENU_ROWS = 8;
 
-function pasteParts(raw) {
+export function pasteParts(raw) {
   const source = raw.replace(/\r\n?/g, '\n');
   const count = source.split('\n').length;
   if (count < 6 && source.length < 1000) return Array.from(source);
@@ -22,22 +23,40 @@ export class Editor {
     this.chunk = '';
     this.paste = null;
     this.typeahead = [];
-    readline.emitKeypressEvents(input);
-    input.prependListener('data', (d) => { this.chunk = String(d); this.chunkHandled = false; });
-    input.on('keypress', (s, key) => this.dispatch(s, key ?? {}));
+    if(output.ollacodeScreen && output.isTTY){
+      this.mouse=mouseInput(input,delta=>this.handler?.('',{name:'wheel',delta}));
+      output.scrollback=new Scrollback(output);
+      output.write('\x1b[?1000h\x1b[?1006h');
+    }
+    const keys=this.mouse?.keys??input;
+    readline.emitKeypressEvents(keys,{escapeCodeTimeout:50});
+    keys.prependListener('data', (d) => { this.chunk = String(d); this.chunkHandled = false; });
+    keys.on('keypress', (s, key) => this.dispatch(s, key ?? {}));
     input.setRawMode?.(true);
     input.resume();
     this.out.write('\x1b[?2004h'); // bracketed paste
-    process.on('exit', () => this.restore());
-    this.out.on?.('resize', () => this.drawn && this.redraw?.());
+    this.onExit=()=>this.restore();
+    this.onResize=()=>this.drawn && this.redraw?.();
+    process.once('exit',this.onExit);
+    this.out.on?.('resize',this.onResize);
   }
 
   restore() {
+    if(this.restored)return;
+    this.restored=true;
+    process.off('exit',this.onExit);
+    this.out.off?.('resize',this.onResize);
+    if(this.mouse){
+      this.out.write('\x1b[?1006l\x1b[?1000l');
+      this.mouse.close();
+      delete this.out.scrollback;
+    }
     this.out.write('\x1b[?2004l');
     try { this.in.setRawMode?.(false); } catch {}
   }
 
   get cols() { return Math.max(20, this.out.columns || 80); }
+  get bodyRows() { return (this.out.rows || 24) - (this.out.statusRows || 0); }
 
   dispatch(s, key) {
     if (key.name === 'paste-end' && this.paste !== null) {
@@ -69,6 +88,7 @@ export class Editor {
   printAbove(text) {
     const active = this.drawn;
     this.clearRegion();
+    this.out.scrollback?.append(text);
     this.out.write(text + '\n');
     if (active) this.redraw?.();
   }
@@ -94,6 +114,7 @@ export class Editor {
       if (i < lines.length - 1) { out += '\r\n'; row += 1; }
     });
     if (final) {
+      this.out.scrollback?.append(lines.join('\n'));
       out += '\r\n';
       this.rowsAbove = 0;
       this.drawn = false;
@@ -112,14 +133,17 @@ export class Editor {
    * @param {() => string} o.prompt
    * @param {string[]} o.history  oldest first
    * @param {(ctx:{before:string, text:string}) => ({items:{label:string, value:string, desc?:string, submit?:boolean}[], replace:number}|null)} [o.complete]
+   * @param {(width:number) => string[]} [o.header]  live status above the draft
    * @param {(display:string, source:string) => string[]} [o.footer]  lines under the input when no menu is open
    * @param {() => void} [o.onShiftTab]
    */
   readLine(o) {
     const prevHandler = this.handler;
     return new Promise((resolve) => {
-      let chars = o.keepTypeahead === false ? [] : this.typeahead.splice(0);
-      let cur = chars.length;
+      let chars = o.initial!==undefined ? Array.from(o.initial) : o.keepTypeahead === false ? [] : this.typeahead.splice(0);
+      let cur = o.keepTypeahead===false ? 0 : Math.min(this.draftCursor??chars.length,chars.length);
+      if(o.keepTypeahead!==false)delete this.draftCursor;
+      const scroll=o.onTranscript && this.out.scrollback;
       let histIdx = null, draft = null;
       let navigated = false, menu = null, sel = 0, dismissed = null, historySearch = false;
       let escAt = 0;
@@ -190,7 +214,7 @@ export class Editor {
         return submit;
       };
 
-      const render = (final = false) => {
+      const render = (final = false, delta = 0) => {
         const prompt = o.prompt(text());
         const cont = ' '.repeat(Math.min(strWidth(prompt), 4));
         const lines = text().split('\n').map((l, i) => (i === 0 ? prompt : cont) + colorInput(l, i));
@@ -201,7 +225,7 @@ export class Editor {
         const width = this.cols - 1;
         const extra = [];
         if (menu) {
-          const count = Math.max(1,Math.min(MENU_ROWS,(this.out.rows || 24)-lines.length-3));
+          const count = Math.max(1,Math.min(MENU_ROWS,this.bodyRows-lines.length-3));
           const start = Math.max(0, Math.min(sel - Math.floor(count / 2), menu.items.length - count));
           const visible = menu.items.slice(start, start + count);
           const labelW = Math.min(Math.floor(width*0.55),28, Math.max(...visible.map((it) => strWidth(it.label))) + 2);
@@ -218,11 +242,18 @@ export class Editor {
           if (chars.some((part) => part.source)) extra.push(gray(fitWidth('  Ctrl+O 원문 보기 · 블록 뒤에서 Backspace로 제거', width)));
         }
         // Keep long drafts scrollable without painting over terminal history.
-        const available = Math.max(2,(this.out.rows || 24)-1);
+        const available = Math.max(2,this.bodyRows-1);
         const reserve = Math.min(extra.length, available-1);
-        const height = available-reserve;
+        const header=(o.header?.(width,text())??[]).slice(0,available-reserve-1);
+        const height = available-reserve-header.length;
         const start = Math.max(0,Math.min(cursorLine-Math.floor(height/2),lines.length-height));
-        this.draw([...lines.slice(start,start+height), ...extra.slice(0,reserve)], cursorLine-start, cursorCol);
+        const visible=[...header, ...lines.slice(start,start+height), ...extra.slice(0,reserve)];
+        if(scroll && (delta||scroll.offset)){
+          const used=visible.reduce((n,s)=>n+1+Math.floor(strWidth(s)/this.cols),0);
+          if(scroll.move(delta,used)){this.rowsAbove=0;this.drawn=false;}
+          if(scroll.offset && reserve)visible[visible.length-1]=scroll.hint();
+        }
+        this.draw(visible, header.length+cursorLine-start, cursorCol);
       };
       this.redraw = () => render();
 
@@ -230,17 +261,30 @@ export class Editor {
         this.handler = prevHandler;
         this.redraw = null;
         menu = null;
-        if (value === undefined || value === null) this.clearRegion();
+        if (value === undefined || value === null || o.transient?.(value)) this.clearRegion();
         else render(true);
         resolve(value);
       };
 
       this.handler = (s, key) => {
         const name = key.name;
+        if(name==='wheel'){
+          if(menu){sel=Math.min(menu.items.length-1,Math.max(0,sel-Math.sign(key.delta)));navigated=true;return render();}
+          if(scroll)render(false,key.delta);
+          return;
+        }
+        if(scroll?.offset){
+          render(false,-Infinity);
+          if(name==='end'||name==='escape')return;
+        }
         if (name === 'paste') return insertPaste(s);
+        if(o.shortcut && o.shortcut(key))return;
+        if(name==='f1'&&o.onHome){o.onHome();return;}
+        if(name==='pageup'&&o.onTranscript){o.onTranscript();return;}
         if (key.ctrl && name === 'o') {
           const block = chars.slice(0, cur).findLast((part) => part.source) ?? chars.find((part) => part.source);
           if (block) this.viewLines('붙여넣은 원문', block.source.split('\n'));
+          else o.onLogs?.();
           return;
         }
         if (key.ctrl && name === 'g' && o.onAttachments) {
@@ -284,7 +328,12 @@ export class Editor {
         if (key.shift && name === 'tab') { o.onShiftTab?.(); return render(); }
         if (name === 'tab') { if (menu) accept(false); return render(); }
         if (key.ctrl && name === 'r') { historySearch = true; sel = 0; updateMenu(); return render(); }
-        if (key.ctrl && name === 'l') { this.clearRegion(); this.out.write('\x1b[2J\x1b[H'); return render(); }
+        if (key.ctrl && name === 'l') {
+          this.clearRegion();
+          scroll?.clear();
+          this.out.write(this.out.statusRows ? '\x1b['+(this.out.statusRows+1)+';1H\x1b[J' : '\x1b[2J\x1b[H');
+          return render();
+        }
 
         if (name === 'up' || name === 'down') {
           if (menu) {
@@ -348,16 +397,19 @@ export class Editor {
   }
 
   /** Paged, wrapped view. Returning restores the active prompt and cursor. */
-  viewLines(title, lines, { diff = false } = {}) {
+  viewLines(title, lines, { diff = false, fromEnd = false, startLine=0 } = {}) {
     const previousHandler = this.handler, previousRedraw = this.redraw;
     this.clearRegion();
     return new Promise((resolve) => {
-      let offset = 0, rows = [], page = 1, lastWidth = 0;
+      let offset = fromEnd ? Infinity : 0, rows = [], page = 1, lastWidth = 0;
       const render = () => {
         const width = this.cols - 1;
         if (lastWidth !== width) {
           rows = [];
+          let sourceRow=0;
           for (const line of lines) {
+            if(!lastWidth && startLine>0 && sourceRow===startLine)offset=rows.length;
+            sourceRow++;
             let row = '', used = 0;
             for (const ch of stripAnsi(line).replace(/\t/g, '    ').replace(/[\x00-\x1f\x7f]/g, '')) {
               const size = charWidth(ch.codePointAt(0));
@@ -368,7 +420,7 @@ export class Editor {
           }
           lastWidth = width;
         }
-        page = Math.max(1, (this.out.rows || 24) - 3);
+        page = Math.max(1, this.bodyRows - 3);
         offset = Math.max(0, Math.min(offset, rows.length - page));
         this.draw([fitWidth(title, width), ...rows.slice(offset, offset + page).map(row => {
           if (!diff) return row;
@@ -379,6 +431,7 @@ export class Editor {
       };
       this.handler = (_, key) => {
         switch (key.name) {
+          case 'wheel': offset-=key.delta; break;
           case 'up': offset--; break;
           case 'down': offset++; break;
           case 'pageup': offset -= page; break;
@@ -413,21 +466,26 @@ export class Editor {
    * Arrow-key selection. Resolves with the chosen index, or -1 on Esc / Ctrl+C.
    * items: [{label, hint?}]
    */
-  select(title, items, { initial = 0, detail = [] } = {}) {
+  select(title, items, { initial = 0, detail = [], shortcuts = '',actionKeys=[] } = {}) {
+    this.out.scrollback?.resume?.();
+    const physical=detail.flatMap(line=>String(line).split(/\r\n?|\n/))
+      .map(line=>line.replace(/\t/g,'    ').replace(/[\x00-\x08\x0b-\x1a\x1c-\x1f\x7f]/g,''));
+    title=String(title).replace(/[\r\n\t]/g,' ');
     const prev = this.handler;
     return new Promise((resolve) => {
       let sel = initial;
       const render = () => {
         const w = this.cols - 1;
-        const detailRows = Math.max(0,(this.out.rows || 24)-items.length-4);
-        const lines = [fitWidth(title,w), ...detail.slice(0,detailRows).map(l=>fitWidth(l,w))];
-        if (detailRows && detailRows < detail.length) lines[lines.length-1] = gray('… 전체 변경 보기');
-        const count = Math.max(1,(this.out.rows || 24)-lines.length-2);
+        const detailRows = Math.max(0,this.bodyRows-items.length-4);
+        const lines = [fitWidth(title,w), ...physical.slice(0,detailRows).map(l=>fitWidth(l,w))];
+        if (detailRows && detailRows < physical.length) lines[lines.length-1] = gray(shortcuts?'… d 전체 보기':'… 더 있음');
+        const count = Math.max(1,this.bodyRows-lines.length-2);
         const start = Math.max(0,Math.min(sel-Math.floor(count/2),items.length-count));
         items.slice(start,start+count).forEach((it, index) => {
           const i = start+index;
-          const label = `${i + 1}. ${it.label}`;
-          lines.push(fitWidth((i === sel ? cyan(`❯ ${label}`) : `  ${label}`) + (it.hint ? gray(` ${it.hint}`) : ''), w));
+          const label = (i+1)+'. '+(shortcuts[i]?shortcuts[i]+'  ':'')+String(it.label).replace(/[\r\n\t]/g,' ');
+          const hint=String(it.hint??'').replace(/[\r\n\t]/g,' ');
+          lines.push(fitWidth((i===sel?cyan('❯ '+label):'  '+label)+(hint?gray(' '+hint):''),w));
         });
         lines.push(gray(fitWidth(items.length>9 ? '  ↑↓ 이동 · Home/End · enter 선택 · esc 취소' :
           '  ↑↓ 이동 · enter 선택 · 숫자 바로 선택 · esc 취소', w)));
@@ -442,6 +500,13 @@ export class Editor {
       };
       this.handler = (s, key) => {
         if (key.name === 'paste') return;
+        if(!key.ctrl&&!key.meta&&actionKeys.includes(s?.toLowerCase()))return done({key:s.toLowerCase(),index:sel});
+        if(key.name==='wheel'){
+          if(!shortcuts){sel=Math.min(items.length-1,Math.max(0,sel-Math.sign(key.delta)));render();}
+          return;
+        }
+        if(shortcuts && !key.ctrl && !key.meta && s?.length===1 && shortcuts.includes(s.toLowerCase()))
+          return done(shortcuts.indexOf(s.toLowerCase()));
         if (key.name === 'home' || key.name === 'end') { sel = key.name==='home' ? 0 : items.length-1; return render(); }
         if (key.name === 'up') { sel = (sel + items.length - 1) % items.length; return render(); }
         if (key.name === 'down' || key.name === 'tab') { sel = (sel + 1) % items.length; return render(); }

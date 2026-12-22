@@ -38,9 +38,24 @@ export function lineDiff(a, b) {
 /** Colored hunks with `context` lines around changes, capped at maxLines. */
 export function renderDiff(oldText, newText, { context = 2, maxLines = 40 } = {}) {
   const ops = lineDiff(oldText, newText);
-  const endings = new Set(ops.filter(op => op.t !== ' ').map(op => op.ending));
+  const changed = new Set(), summary = new Map();
   const labels = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR', '': '줄바꿈 없음' };
   const keep = new Set();
+  // Pair equal content only within a single changed hunk.
+  const deleted = new Map();
+  for (const op of ops) {
+    if (op.t === ' ') { deleted.clear(); continue; }
+    if (op.t === '-') {
+      if (!deleted.has(op.l)) deleted.set(op.l,[]);
+      deleted.get(op.l).push(op);
+    } else {
+      const old=deleted.get(op.l)?.pop();
+      if(!old || old.ending===op.ending)continue;
+      changed.add(old); changed.add(op);
+      const key=labels[old.ending]+'→'+labels[op.ending];
+      summary.set(key,(summary.get(key)??0)+1);
+    }
+  }
   ops.forEach((op, i) => {
     if (op.t !== ' ') for (let k = i - context; k <= i + context; k++) keep.add(k);
   });
@@ -53,11 +68,12 @@ export function renderDiff(oldText, newText, { context = 2, maxLines = 40 } = {}
     if (last >= 0 && i > last + 1) out.push(gray('    ⋮'));
     last = i;
     const no = String(op.t === '+' ? op.b : op.a).padStart(4);
-    const marker = endings.size > 1 ? ` [${labels[op.ending]}]` : '';
+    const marker = changed.has(op) ? ' ['+labels[op.ending]+']' : '';
     if (op.t === '+') out.push(green(`${no} + ${op.l}${marker}`));
     else if (op.t === '-') out.push(red(`${no} - ${op.l}${marker}`));
     else out.push(gray(`${no}   ${op.l}`));
   });
   const shown = out.length > maxLines ? [...out.slice(0, maxLines), gray(`    … ${out.length - maxLines}줄 더`)] : out;
-  return { lines: shown, fullLines: out, added, removed };
+  const eolSummary=summary.size?'줄바꿈 '+[...summary].map(([k,n])=>k+' '+n+'줄').join(', '):'';
+  return { lines: shown, fullLines: out, added, removed, eolSummary };
 }

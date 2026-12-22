@@ -4,13 +4,13 @@ import {queue,work} from './queue.js';
 import {collaboration} from './collaboration.js';
 import { checkpoint } from './checkpoints.js';
 import { trust, trusted } from './trust.js';
-import { welcome, workspace, doctor, messageFor } from './terminal.js';
+import { clearViewport, pinStatus, welcome, workspace, doctor, messageFor } from './terminal.js';
 import { track, usage, budget } from './usage.js';
 import { gitDiff, trio } from './workflow.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadConfig } from './config.js';
+import { loadConfig, workerModels, USER_CONFIG, projectConfigPath } from './config.js';
 import { McpManager } from './mcp.js';
 import { Agent } from './agent.js';
 import { SkillRegistry } from './skills.js';
@@ -22,7 +22,14 @@ import { cyan, dim, gray, green, red, yellow, println, oneLine } from './ui.js';
 
 import {USAGE,VERSION,installedVersion} from './help.js';
 export async function main(argv) {
+  if(argv.length===1&&argv[0]==='study')return (await import('./evaluate.js')).study();
   const cwd = process.cwd();
+  if(argv[0]==='setup'||(argv[0]==='doctor'&&argv[1]==='--compat')){
+    const {setup}=await import('./runtime.js');
+    const text=await setup();
+    if(text.includes('\n! '))process.exitCode=1;
+    return println(text);
+  }
   if(argv[0]==='service-login'){
     const {projectKey}=await import('./trust.js');
     if(!path.isAbsolute(argv[1])||projectKey(argv[1])!==argv[2])throw Error('시작 경로 변경 감지');
@@ -60,15 +67,15 @@ export async function main(argv) {
   const config = loadConfig(cwd);
   budget(config.taskTokenBudget??0);
   if(argv[0]==='sandbox')return println(await track(cwd,'sandbox',()=>sandbox(cwd,argv.slice(1))));
-  if(argv[0]==='service-worker')return serve(cwd,config.providerModels);
+  if(argv[0]==='service-worker')return serve(cwd,workerModels(config));
   if(argv[0]==='service')return println(await service(cwd,argv.slice(1).join(' ')||'status'));
   if(argv[0]==='queue-worker')return work(cwd,argv[1]);
-  if(argv[0]==='queue')return println(await queue(cwd,argv.slice(1).join(' ')||'list',{models:config.providerModels}));
+  if(argv[0]==='queue')return println(await queue(cwd,argv.slice(1).join(' ')||'list',{models:workerModels(config)}));
   if (argv[0] === 'trio') {
     const ac = new AbortController();
     const cancel = () => ac.abort();
     process.once('SIGINT', cancel);
-    try { await track(cwd, 'trio plan', () => trio(cwd, argv.slice(1).join(' '), ac.signal, println, config.providerModels)); }
+    try { await track(cwd, 'trio plan', () => trio(cwd, argv.slice(1).join(' '), ac.signal, println, workerModels(config))); }
     finally { process.off('SIGINT', cancel); }
     return;
   }
@@ -111,13 +118,17 @@ export async function main(argv) {
   if (values.version) return println(installedVersion());
 
   if(values['one-shot'])config.persistent=false;
+  if(config.restricted)values.restricted=true;
   if(values.restricted){config.restricted=true;values['no-mcp']=true;config.permissionMode='ask';}
   config.provider = checkProvider(values.provider ?? config.provider);
   config.maxTurns = Number(values['max-turns'] ?? config.maxTurns);
   if (!Number.isSafeInteger(config.maxTurns) || config.maxTurns < 1) throw new Error('maxTurns 또는 --max-turns에는 양의 정수를 입력하세요.');
   if (values.model) {
     if (config.provider === 'ollama') config.model = values.model;
-    else config.providerModels[config.provider] = values.model;
+    else {
+      if (values.model!==config.providerModels[config.provider]) delete config.providerEfforts[config.provider];
+      config.providerModels[config.provider] = values.model;
+    }
   }
   if(values.budget!==undefined) budget(values.budget);
   if (values.yolo&&!values.restricted) config.permissionMode = 'auto';
@@ -138,6 +149,7 @@ export async function main(argv) {
   // Piped and print calls are single requests. Preserve the stateless CLI protocol.
   if(!interactive)config.persistent=false;
 
+  if(values.restricted)config.mcpServers={};
   const servers = values['no-mcp'] ? {} : config.mcpServers;
   const names = Object.entries(servers).filter(([, d]) => !d.disabled).map(([n]) => n);
   const mcp = new McpManager(config);
@@ -168,22 +180,48 @@ export async function main(argv) {
   }
 
   // ---------- interactive ----------
-  if (!trusted(cwd) && fs.existsSync(path.join(cwd,'.ollacode','config.json')))
-    println(yellow('프로젝트 설정 무시 중 · 파일을 검토한 후 ollacode trust allow 로 허용하세요.'));
-  println(welcome({version:VERSION, cwd, model:agent.model, git:await workspace(cwd),
-    servers:names.length, skills:skills.list().length, vision}));
-  if (agent.capabilities && !agent.supportsTools()) println(yellow('  이 모델은 도구 호출을 지원하지 않습니다. /model 로 변경하세요.'));
-  println();
-  await startRepl({
-    agent, mcp, skills, config, cwd,
-    resume: values.continue ? 'last' : values.resume ? 'pick' : null,
-    initial: positionals.join(' ').trim() || null,
-    initialImages: images,
-    connecting: (notify) => mcp.registerAll(servers, (name, s) => {
-      const line = statusLine(name, s);
-      if (line) notify(line);
-    }),
-  });
-  await mcp.closeAll();
+  if(config.think===undefined&&/^deepseek-r1(?:$|:)/i.test(config.model))config.think=false;
+  const out = process.stdout;
+  const dedicated = out.isTTY && (process.platform==='win32' || process.env.TERM !== 'dumb') && process.env.OLLACODE_INLINE !== '1';
+  let unpin;
+  function restoreScreen() {
+    if (!out.ollacodeScreen) return;
+    unpin?.();
+    out.ollacodeScreen = false;
+    out.write('\x1b[?1049l');
+  }
+  if (dedicated) {
+    out.ollacodeScreen = true;
+    process.once('exit', restoreScreen);
+    out.write('\x1b[?1049h');
+  }
+  try {
+    clearViewport();
+    if (dedicated) unpin=pinStatus(out,config,cwd,{version:VERSION,git:await workspace(cwd)});
+    await runInteractive();
+  } finally {
+    process.off('exit', restoreScreen);
+    if (dedicated) restoreScreen();
+  }
   process.exit(0);
+
+  async function runInteractive() {
+    if (path.relative(USER_CONFIG,projectConfigPath(cwd)) && !trusted(cwd) && fs.existsSync(projectConfigPath(cwd)))
+      println(yellow('프로젝트 설정 무시 중 · 파일을 검토한 후 ollacode trust allow 로 허용하세요.'));
+    if (!dedicated) println(welcome({version:VERSION, cwd, git:await workspace(cwd),
+      servers:names.length, skills:skills.list().length}));
+    if (agent.capabilities && !agent.supportsTools()) println(yellow('  이 모델은 도구 호출을 지원하지 않습니다. /model 로 변경하세요.'));
+    if (!dedicated) println();
+    await startRepl({
+      agent, mcp, skills, config, cwd,
+      resume: values.continue ? 'last' : values.resume ? 'pick' : null,
+      initial: positionals.join(' ').trim() || null,
+      initialImages: images,
+      connecting: (notify) => mcp.registerAll(servers, (name, s) => {
+        const line = statusLine(name, s);
+        if (line) notify(line);
+      }),
+    });
+    await mcp.closeAll();
+  }
 }

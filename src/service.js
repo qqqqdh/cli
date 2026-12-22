@@ -9,6 +9,7 @@ import {storage} from './trust.js';
 import {track} from './usage.js';
 import {post} from './mailbox.js';
 import {team} from './team.js';
+import {isolation} from './runtime.js';
 import {mask} from './guard.js';
 
 function running(dir){
@@ -33,7 +34,7 @@ export function tasks(root){
       const t=read(path.join(dir,f));
       if(t.state==='진행'&&!running(dir))t.state='중단';
       return [t];
-    }catch{return [];}
+    }catch(e){console.error('서비스 작업 기록 오류 · '+f+' · '+(e.code||'형식 확인'));return [];}
   }).sort((a,b)=>a.created-b.created);
 }
 export async function service(root,input='status'){
@@ -59,7 +60,7 @@ export async function service(root,input='status'){
     const goal=input.trim().slice(6).trim();
     if(goal.split('|').length!==3||goal.split('|').some(s=>!s.trim()))throw Error('service submit 작업A | 작업B | 작업C');
     const key=randomUUID().slice(-12);
-    save(path.join(dir,key+'.json'),{id:key,state:'대기',goal:mask(goal),created:Date.now(),lines:[]});
+    save(path.join(dir,key+'.json'),{id:key,state:'대기',goal:mask(goal),isolation:isolation(),created:Date.now(),lines:[]});
     return key;
   }
   if(!valid(id))throw Error('service start | stop | status | submit A | B | C | show ID | send ID 지시 | cancel ID | retry ID');
@@ -77,6 +78,12 @@ export async function service(root,input='status'){
     return service(root,'submit '+task.goal);
   throw Error('작업 상태나 명령 확인 필요');
 }
+export function recoveryState(task,teamStatus,cancelled){
+  if(cancelled)return {state:'취소',reason:'중단 전 취소 요청 확인'};
+  if(teamStatus==='적용 대기')return {state:'검토 완료',reason:'기존 검토 결과 복구 · /team show '+task.team};
+  if(!task.team&&!task.recovered)return {state:'대기',recovered:true,reason:'작업 배정 전 중단 · 1회 복구'};
+  return {state:'실패',reason:'작업 보존 · '+(task.team?'/team show '+task.team:'service retry '+task.id)};
+}
 export async function serve(root,models,runTeam=team,idleMs=1800000){
   const dir=storage(root,'service'),lock=path.join(dir,'pid'),stop=path.join(dir,'stop');
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -88,17 +95,29 @@ export async function serve(root,models,runTeam=team,idleMs=1800000){
   fs.writeFileSync(lock,String(process.pid),{flag:'wx'});
   try{
     fs.rmSync(stop,{force:true});
-    for(const t of tasks(root))if(t.state==='진행')save(path.join(dir,t.id+'.json'),{...t,state:'실패',lines:[...t.lines,'이전 실행 중단 · retry로 새 작업 가능']});
+    for(const t of tasks(root))if(t.state==='진행'){
+      const file=path.join(dir,t.id+'.json');
+      const teamState=t.team&&/^[a-f0-9]{8}-[a-f0-9]{3}$/.test(t.team)
+        ?path.join(storage(root,'teams'),t.team,'state.json'):null;
+      let state=null;
+      try{if(teamState&&fs.existsSync(teamState))state=read(teamState).status;}catch{/* preserve corrupt snapshots for manual recovery */}
+      const cancelled=fs.existsSync(file+'.cancel');
+      const next=recoveryState(t,state,cancelled);
+      save(file,{...t,...next,lines:[...t.lines,next.reason]});
+    }
     let last=Date.now();
     while(!fs.existsSync(stop)&&Date.now()-last<idleMs){
       const t=tasks(root).find(t=>t.state==='대기');
       if(!t){await wait(500);continue;}
       const file=path.join(dir,t.id+'.json'),ac=new AbortController();
+      if((t.isolation||'native')!==isolation()){
+        save(file,{...t,state:'실패',lines:[...t.lines,'격리 모드가 달라 시작하지 않음']});continue;
+      }
       const cancel=()=>{if(fs.existsSync(file+'.cancel'))ac.abort();};
       const timer=setInterval(cancel,300);
       const report=s=>{
         if(/^[a-f0-9]{8}-[a-f0-9]{3} ·/.test(s))t.team=s.slice(0,12);
-        t.lines.push(clean(mask(s)).slice(0,2000));save(file,t);
+        t.lines.push(clean(mask(s)).slice(0,2000));if(t.lines.length>200)t.lines.shift();save(file,t);
       };
       t.state='진행';t.started=Date.now();save(file,t);
       try{

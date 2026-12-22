@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -44,6 +45,16 @@ func TestMain(m *testing.M) {
 	case "leave":
 		child("beat", false)
 		fmt.Println("left")
+	case "echo":
+		io.WriteString(os.Stderr, strings.Repeat("e", 200_000)) // more than a pipe holds
+		for in := bufio.NewScanner(os.Stdin); in.Scan(); {
+			fmt.Println("> " + in.Text())
+		}
+		io.WriteString(os.Stderr, "bye")
+		os.Exit(5)
+	case "deaf":
+		io.WriteString(os.Stdout, strings.Repeat("o", 200_000))
+		time.Sleep(20 * time.Second)
 	case "flood":
 		io.WriteString(os.Stdout, strings.Repeat("o", 700))
 		io.WriteString(os.Stderr, strings.Repeat("e", 700))

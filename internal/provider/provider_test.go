@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -118,25 +117,6 @@ func text(err error) string {
 	return err.Error()
 }
 
-// process is a plain os/exec version of what stage 1's proc package will provide.
-type process struct {
-	cmd *exec.Cmd
-	io.WriteCloser
-	out io.Reader
-}
-
-func (p *process) CloseInput() error { return p.Close() }
-func (p *process) Stdout() io.Reader { return p.out }
-func (p *process) Stop()             { _ = p.cmd.Process.Kill() }
-func (p *process) Wait() (int, error) {
-	err := p.cmd.Wait()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		err = nil
-	}
-	return p.cmd.ProcessState.ExitCode(), err
-}
-
 type box struct {
 	*Client
 	home string
@@ -150,22 +130,13 @@ func newBox(t *testing.T) *box {
 	var running sync.WaitGroup
 	t.Cleanup(running.Wait) // a folder in use cannot be removed on Windows
 	b.Client = &Client{Home: config.Home(b.home), Start: func(c Command) (Process, error) {
-		cmd := exec.Command(c.Path, c.Args...)
-		cmd.Dir, cmd.Stderr = c.Dir, c.Stderr
-		cmd.Env = slices.Concat(os.Environ(), []string{"FAKE_HELP=" + help, "FAKE_LOG=" + b.log}, b.env, c.Env)
-		in, err := cmd.StdinPipe()
+		c.Env = slices.Concat([]string{"FAKE_HELP=" + help, "FAKE_LOG=" + b.log}, b.env, c.Env)
+		p, err := Start(c)
 		if err != nil {
-			return nil, err
-		}
-		out, err := cmd.StdoutPipe()
-		if err != nil {
-			return nil, err
-		}
-		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
 		running.Add(1)
-		return &tracked{process{cmd, in, out}, running.Done}, nil
+		return &tracked{p, running.Done}, nil
 	}}
 	return b
 }
@@ -186,11 +157,11 @@ func (b *box) whenHung() (context.Context, func()) {
 }
 
 type tracked struct {
-	process
+	Process
 	done func()
 }
 
-func (p *tracked) Wait() (int, error) { defer p.done(); return p.process.Wait() }
+func (p *tracked) Wait() (int, error) { defer p.done(); return p.Process.Wait() }
 
 // logged compares what the programs of both sides received.
 func logged(t *testing.T, what, goLog, jsLog string) {

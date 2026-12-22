@@ -1,0 +1,35 @@
+{
+ "date": "2026-12-22T06:47:04.036Z",
+ "platform": "win32",
+ "node": "v24.19.0",
+ "exe": "preview.exe",
+ "labChecks": "123/123",
+ "newChecks": "66/66",
+ "scenes": {
+  "same": 72,
+  "differ": []
+ },
+ "stream": {
+  "runs": 9,
+  "emitted": 450,
+  "applied": 450,
+  "drawn": 450,
+  "seen": 450,
+  "expectedSeen": 450,
+  "finished": 9,
+  "gapP95": 59.69,
+  "gapMax": 68.38,
+  "deliveryMaxMs": 0.52,
+  "keyP50": 1.81,
+  "keyP95": 16.58,
+  "idleKeyP50": 1.52,
+  "idleKeyP95": 2.49,
+  "keysLost": 0,
+  "lostHeader": 0,
+  "clears": 0
+ },
+ "shells": {
+  "cmd": true,
+  "powershell": true
+ }
+}

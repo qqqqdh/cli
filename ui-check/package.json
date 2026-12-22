@@ -1,0 +1,8 @@
+{
+  "name": "ollacode-ui-check",
+  "private": true,
+  "type": "module",
+  "description": "Replays the UI lab scenario against the Go screen in a pseudo terminal",
+  "scripts": { "check": "node run.mjs" },
+  "dependencies": { "@xterm/headless": "6.0.0", "node-pty": "1.1.0" }
+}

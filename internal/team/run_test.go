@@ -259,8 +259,22 @@ func TestResumeStoppedTeam(t *testing.T) {
 		t.Fatal(r.state.Messages)
 	}
 	r = nil
-	reject := func(repo string) {
+	// Force stale stat data so a plain git status would rewrite both indexes.
+	for _, tree := range []string{root, filepath.Join(dir, "merged")} {
+		past := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(filepath.Join(tree, "base.txt"), past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := RecoveryPreview{Ready: true, Messages: 2, Workers: []WorkerRecovery{
+		{"claude", RecoveryKeep}, {"codex", RecoveryRetry}, {"antigravity", RecoveryPending},
+	}}
+	for range 2 {
+		checkRecovery(t, root, id, opt.Home, want)
+	}
+	reject := func(repo, reason string) {
 		t.Helper()
+		checkBlocked(t, repo, id, opt.Home, reason)
 		before := read("state.json")
 		if got, err := Resume(ctx, repo, id, opt); err == nil || got != nil || len(calls) != 2 || before != read("state.json") {
 			t.Fatal(err, calls)
@@ -268,14 +282,24 @@ func TestResumeStoppedTeam(t *testing.T) {
 		unchanged(t, root)
 	}
 	other := t.TempDir()
-	if _, err := git(ctx, root, "", "clone", "-q", root, other); err != nil {
+	// Clone the same HEAD without starting a shell for the local transport.
+	bundle := filepath.Join(t.TempDir(), "base.bundle")
+	if _, err := git(ctx, root, "", "bundle", "create", bundle, "HEAD", "--branches"); err != nil {
 		t.Fatal(err)
 	}
-	reject(other)
+	if _, err := git(ctx, root, "", "clone", "-q", bundle, other); err != nil {
+		t.Fatal(err)
+	}
+	reject(other, "팀 저장소 확인 실패")
 	unchanged(t, other)
-	for _, bad := range []string{"{", strings.Replace(state, "edit claude", "changed", 1), strings.Replace(state, "중단", "작업 중", 1), strings.Replace(state, "mailSeen", "missing", 1)} {
-		put(t, dir, "state.json", bad)
-		reject(root)
+	for _, tc := range []struct{ bad, reason string }{
+		{"{", "state.json 손상"},
+		{strings.Replace(state, "edit claude", "changed", 1), "워커 실행 기록 불일치"},
+		{strings.Replace(state, "중단", "작업 중", 1), "중단 상태 불일치"},
+		{strings.Replace(state, "mailSeen", "missing", 1), "메일함 기록 불일치"},
+	} {
+		put(t, dir, "state.json", tc.bad)
+		reject(root, tc.reason)
 	}
 	put(t, dir, "state.json", state)
 	if read("claude.patch") != patch {
@@ -284,10 +308,11 @@ func TestResumeStoppedTeam(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "claude.patch")); err != nil {
 		t.Fatal(err)
 	}
-	reject(root)
+	reject(root, "claude.patch 누락 또는 읽기 실패")
 	put(t, dir, "claude.patch", patch+"bad")
-	reject(root)
+	reject(root, "claude.patch 불일치")
 	put(t, dir, "claude.patch", patch)
+	checkRecovery(t, root, id, opt.Home, want)
 	r, err = Resume(ctx, root, id, opt)
 	if err != nil || r.Status() != "적용 대기" || strings.Join(calls, ",") != "claude,codex,codex,antigravity" || read("claude.patch") != patch {
 		t.Fatal(err, calls)

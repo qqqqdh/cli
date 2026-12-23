@@ -25,6 +25,12 @@ type askFunc func(*agent.Turn, func(string, string)) (string, error)
 
 type chat struct {
 	ctx              context.Context
+	a                *agent.Agent
+	editor           *editor
+	history          *history
+	dialog           *approval
+	preview          []string
+	width, page      int
 	turns            agent.Turns
 	current          *agent.Turn
 	ask              askFunc
@@ -35,28 +41,50 @@ type chat struct {
 	rows, top        int
 	reviewing        bool
 	quitting         bool
+	exitErr          error
 }
 
-func interactive(ctx context.Context, out io.Writer, ask askFunc) error {
-	m := &chat{ctx: ctx, ask: ask}
-	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithOutput(out))
+func interactive(m *chat, out io.Writer) error {
+	p := tea.NewProgram(m, tea.WithContext(m.ctx), tea.WithOutput(out))
 	m.send = p.Send
 	_, err := p.Run()
 	m.turns.Interrupt(true)
+	if err == nil {
+		return m.exitErr
+	}
 	return err
 }
 
 func (m *chat) Init() tea.Cmd { return nil }
 
 func (m *chat) start() tea.Cmd {
-	if m.current != nil {
-		return nil
+	if m.current == nil && m.history != nil && m.history.dirty {
+		if err := m.save(); err != nil {
+			m.turns.Pause()
+			m.note = "저장 실패 · " + err.Error()
+			return nil
+		}
 	}
 	t := m.turns.Next(m.ctx)
+	if t != nil {
+		m.current = t
+	}
+	if err := m.journal(); err != nil {
+		if t != nil {
+			m.turns.Finish(t, true)
+			m.current = nil
+			m.turns.Items = append([]string{t.Text}, m.turns.Items...)
+			m.turns.Pause()
+		}
+		m.note = "복구 기록 저장 실패 · " + err.Error()
+		return nil
+	}
 	if t == nil {
 		return nil
 	}
-	m.current = t
+	if m.editor != nil {
+		m.a.Execute = m.editor.executor(t, m.send)
+	}
 	if m.transcript != "" {
 		m.transcript += "\n\n"
 	}
@@ -88,6 +116,8 @@ func (m *chat) submit(priority bool) tea.Cmd {
 	var err error
 	m.note = ""
 	switch {
+	case text == "/undo" || text == "/sessions" || text == "/resume" || strings.HasPrefix(text, "/resume ") || text == "/recover" || strings.HasPrefix(text, "/recover "):
+		err = m.local(text)
 	case text == "/pending":
 		m.note = fmt.Sprintf("예약 %d건", len(m.turns.Items))
 		for i, s := range m.turns.Items {
@@ -111,6 +141,10 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.rows = max(1, v.Height-4)
+		m.width = max(2, v.Width)
+		m.layoutApproval()
+	case *approval:
+		m.showApproval(v)
 	case output:
 		if !m.turns.Accepts(v.turn) {
 			return m, nil
@@ -136,22 +170,67 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.note = "중단됨"
 		}
+		m.answer(false)
 		m.turns.Finish(v.turn, v.err != nil || v.stop != "")
+		err := m.save()
 		m.current = nil
+		if err != nil {
+			m.turns.Pause()
+			m.note = "저장 실패 · " + err.Error()
+		}
 		if m.quitting {
+			m.exitErr = err
 			return m, tea.Quit
+		}
+		if err != nil {
+			return m, nil
 		}
 		return m, m.start()
 	case tea.PasteMsg:
-		m.insert(v.Content)
+		if m.dialog == nil && !m.quitting {
+			m.insert(v.Content)
+		}
 	case tea.KeyPressMsg:
 		if m.quitting {
 			return m, nil
 		}
+		if m.dialog != nil {
+			switch v.String() {
+			case "ctrl+y":
+				m.answer(true)
+				return m, nil
+			case "enter", "ctrl+n":
+				m.answer(false)
+				return m, nil
+			case "pgup":
+				m.page = max(0, m.page-1)
+				return m, nil
+			case "pgdown":
+				m.page = min(m.page+1, m.lastPage())
+				return m, nil
+			case "esc", "ctrl+c", "ctrl+x", "ctrl+d":
+				m.answer(false)
+			default:
+				return m, nil
+			}
+		}
 		switch v.String() {
 		case "ctrl+d":
+			// Capture the active request before cancellation. An earlier
+			// explicit Ctrl+X or Esc must not be undone by closing the UI.
+			if m.history != nil && m.history.dirty {
+				if err := m.save(); err != nil {
+					m.exitErr = err
+					return m, tea.Quit
+				}
+			}
 			m.quitting = true
-			m.turns.Interrupt(true)
+			if err := m.journal(); err != nil {
+				m.note = err.Error()
+				m.quitting = false
+				return m, nil
+			}
+			m.turns.Interrupt(m.history == nil)
 			if m.current == nil {
 				return m, tea.Quit
 			}
@@ -159,6 +238,9 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.turns.Interrupt(false)
 		case "ctrl+x":
 			m.turns.Interrupt(true)
+			if err := m.journal(); err != nil {
+				m.note = err.Error()
+			}
 		case "ctrl+p":
 			m.turns.Pause()
 		case "pgup", "pgdown", "end":
@@ -211,6 +293,9 @@ func clean(s string) string {
 }
 
 func (m *chat) View() tea.View {
+	if m.dialog != nil {
+		return m.reviewView()
+	}
 	status := "대기"
 	if m.turns.Paused {
 		status = "보류"

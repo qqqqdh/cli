@@ -1,5 +1,5 @@
 // Command ollacode-agent-preview runs a prompt or a cancellable local chat.
-// File access is opt-in through --file, --image and --web-context.
+// File access is opt-in through --file, --edit, --image and --web-context.
 package main
 
 import (
@@ -44,6 +44,10 @@ func allowed(home config.Home, dir, file string) error {
 	if err != nil {
 		return err
 	}
+	return allowedFile(policy, dir, file)
+}
+
+func allowedFile(policy config.Policy, dir, file string) error {
 	if policy.Denied("model") {
 		return errors.New("사용자 정책으로 모델 호출 차단")
 	}
@@ -62,7 +66,7 @@ func allowed(home config.Home, dir, file string) error {
 	if err := permission.RestrictedPath(dir, file); err != nil {
 		return err
 	}
-	_, err = permission.SafePath(dir, file)
+	_, err := permission.SafePath(dir, file)
 	return err
 }
 
@@ -103,6 +107,8 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 	model := flags.String("model", "", "로컬 Ollama 모델")
 	prompt := flags.String("p", "", "사용자 요청")
 	read := flags.String("file", "", "읽기를 허용할 프로젝트 파일 한 개")
+	edit := flags.String("edit", "", "대화에서 매번 승인 후 편집할 기존 파일 한 개 · /undo")
+	save := flags.Bool("save", false, "대화와 예약 암호화 저장 · /sessions · /resume ID · /recover")
 	chatMode := flags.Bool("chat", false, "대화형 입력과 예약 사용 (-p와 별도)")
 	web := flags.Bool("web-context", false, "현재 폴더의 웹 프로젝트 코드 일부를 로컬 모델에 전송")
 	vision := flags.String("vision-model", "", "텍스트 모델에 첨부할 이미지를 설명할 모델")
@@ -118,13 +124,17 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		}
 		return 1
 	}
-	if flags.NArg() != 0 || strings.TrimSpace(*model) == "" || *chatMode == (strings.TrimSpace(*prompt) != "") || *turns < 1 {
+	invalidMode := *chatMode == (strings.TrimSpace(*prompt) != "") || (*edit != "" || *save) && !*chatMode
+	if invalidMode || *edit != "" && *read != "" || flags.NArg() != 0 || strings.TrimSpace(*model) == "" || *turns < 1 {
 		flags.Usage()
 		return 1
 	}
-	file := ""
-	if *read != "" {
-		file = filepath.ToSlash(filepath.Clean(*read))
+	file := *read
+	if *edit != "" {
+		file = *edit
+	}
+	if file != "" {
+		file = filepath.ToSlash(filepath.Clean(file))
 	}
 	if err := allowed(home, dir, file); err != nil {
 		fmt.Fprintln(diag, err)
@@ -145,6 +155,19 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		schema, _ := jscompat.Parse([]byte(`{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"],"additionalProperties":false}`))
 		c.Tools = []agent.Tool{{Name: "read_file", Description: fmt.Sprintf("Read numbered lines of %q only.", file), Parameters: schema}}
 		c.Execute = reader(home, dir, file)
+	}
+	var ed *editor
+	if *edit != "" {
+		ed = &editor{home: home, dir: dir, file: file}
+		if err := ed.check("edit_file"); err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+		if err := tools.CheckRead(dir, tools.ReadArgs{Path: &file}); err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+		c.Tools = append(c.Tools, editTools(file)...)
 	}
 	a := agent.New(c)
 	ask := func(turn *agent.Turn, emit func(string, string)) (string, error) {
@@ -167,7 +190,20 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		return a.RunInput(turn.Context, input)
 	}
 	if *chatMode {
-		if err := interactive(ctx, out, ask); err != nil {
+		m := &chat{ctx: ctx, ask: ask, a: a, editor: ed}
+		if *save {
+			h, err := newHistory(home, a)
+			if err != nil {
+				fmt.Fprintln(diag, err)
+				return 1
+			}
+			m.history = h
+			m.note = "암호화 저장 · /sessions · /resume ID · /recover"
+		}
+		if ed != nil {
+			m.note += " · 편집 승인 · /undo"
+		}
+		if err := interactive(m, out); err != nil {
 			fmt.Fprintln(diag, err)
 			return 1
 		}

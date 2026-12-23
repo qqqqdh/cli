@@ -15,11 +15,13 @@ import (
 )
 
 type history struct {
-	store  *session.Store
-	rec    *session.Recovery
-	doc    session.Session
-	listed []session.Record
-	dirty  bool
+	store   *session.Store
+	input   *session.History
+	warning error
+	rec     *session.Recovery
+	doc     session.Session
+	listed  []session.Record
+	dirty   bool
 }
 
 func newHistory(home config.Home, a *agent.Agent) (*history, error) {
@@ -30,7 +32,8 @@ func newHistory(home config.Home, a *agent.Agent) (*history, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &history{store: session.NewStore(private, vault), rec: rec, doc: session.New(a.Dir, a.Model)}, nil
+	input, warn := session.OpenHistory(private, vault, a.Dir)
+	return &history{store: session.NewStore(private, vault), rec: rec, doc: session.New(a.Dir, a.Model), input: input, warning: warn}, nil
 }
 
 func (m *chat) save() error {

@@ -210,6 +210,9 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 			}
 			m.history = h
 			m.note = "암호화 저장 · /sessions · /resume ID · /recover"
+			if h.warning != nil {
+				m.note += "\n입력 기록 읽기 실패 · " + h.warning.Error()
+			}
 		}
 		if ed != nil {
 			m.note += " · 편집 승인 · /undo"

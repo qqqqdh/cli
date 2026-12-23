@@ -172,7 +172,12 @@ func (m *chat) layoutApproval() {
 	if req == nil {
 		return
 	}
-	before, after := req.before, req.after
+	m.page = 0
+	m.preview = editLines(req.file, req.before, req.after, m.width)
+}
+
+func editLines(file, before, after string, cols int) []string {
+	var rows []string
 	line := 1
 	for {
 		x, b, ok := strings.Cut(before, "\n")
@@ -192,25 +197,25 @@ func (m *chat) layoutApproval() {
 			endB, endA = i+1, j+1
 		}
 	}
-	m.page = 0
-	m.preview = nil
+
 	for _, s := range []string{
-		fmt.Sprintf("파일 %s · %d행부터", strconv.Quote(req.file), line),
+		fmt.Sprintf("파일 %s · %d행부터", strconv.Quote(file), line),
 		"변경 전 " + strconv.Quote(before[:endB]),
 		"변경 후 " + strconv.Quote(after[:endA]),
 	} {
 		g := uniseg.NewGraphemes(s)
 		start, width := 0, 0
 		for g.Next() {
-			if width > 0 && width+g.Width() > max(2, m.width-1) {
+			if width > 0 && width+g.Width() > max(2, cols-1) {
 				pos, _ := g.Positions()
-				m.preview = append(m.preview, s[start:pos])
+				rows = append(rows, s[start:pos])
 				start, width = pos, 0
 			}
 			width += g.Width()
 		}
-		m.preview = append(m.preview, s[start:])
+		rows = append(rows, s[start:])
 	}
+	return rows
 }
 
 func (m *chat) lastPage() int { return (len(m.preview) - 1) / max(1, m.rows) }

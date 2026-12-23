@@ -25,12 +25,13 @@ function subset(got,want){
   if(typeof want!=='object')return got===want;
   return got!=null&&Object.entries(want).every(([k,v])=>subset(got[k],v));
 }
-test('contract examples replay against the real binary and match the schema',async()=>{
+test('contract examples replay against the real binary and match the schema',async t=>{
   for(const c of JSON.parse(fs.readFileSync(new URL('../contract/examples.json',import.meta.url)))){
     const child=spawn(corePath(),['--test-tools'],{windowsHide:true});
+    t.after(()=>child.kill()); // a failed step must not keep the test alive
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
     const vars={$cwd:dir,$version:VERSION};
-    const fill=v=>typeof v==='string'?vars[v]??v:v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,fill(x)])):v;
+    const fill=v=>typeof v==='string'?vars[v]??v:Array.isArray(v)?v.map(fill):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,fill(x)])):v;
     const next=async()=>{const m=JSON.parse((await lines.next()).value);check(m);return m;};
     const send=(m,ok)=>{m={jsonrpc:'2.0',...fill(m)};check(m,ok);child.stdin.write(JSON.stringify(m)+'\n');};
     if(!c.raw){send({id:1,method:'initialize',params:{protocolVersion:1,clientVersion:'$version'}});assert.equal((await next()).result.coreVersion,VERSION);}

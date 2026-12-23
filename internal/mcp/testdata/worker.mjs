@@ -4,7 +4,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 const [src,file]=process.argv.slice(2),load=n=>import(pathToFileURL(path.join(src,n)).href);
 const c=JSON.parse(fs.readFileSync(file,'utf8'));
-const cfg=await load('mcpConfig.js'),{McpManager}=await load('mcp.js');
+const cfg=await load('mcpConfig.js'),{McpManager}=await import('./mcp-2.0.22.mjs');
 const attempt=f=>{try{return f();}catch(e){return {error:e.message};}};
 const out={};
 out.meta=(c.meta??[]).map(([name,def])=>{const m=cfg.serverMeta(name,def);return [m.about,m.triggers];});

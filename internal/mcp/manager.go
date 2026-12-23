@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -59,7 +60,10 @@ type Options struct {
 	Idle           time.Duration // stops a quiet server; 0 never does
 	DuoTimeout     time.Duration // for calls of the built-in duo server; 0 means 26 minutes
 	CatalogVersion string        // makes cached tool lists of the built-in duo server stale
-	OnStatus       func(Server)  // called without a lock, from any goroutine
+	Dir            string        // where servers run that do not set cwd; empty means the folder of this process
+	// OnStatus is called after every change of a status that Register, Disconnect and
+	// Close did not make. It is called without a lock, from any goroutine.
+	OnStatus func(*Manager, Server)
 }
 
 type entry struct {
@@ -163,16 +167,21 @@ func (m *Manager) Connect(ctx context.Context, name string, cfg *jscompat.Value)
 
 func (m *Manager) report(s Server) {
 	if m.opt.OnStatus != nil {
-		m.opt.OnStatus(s)
+		m.opt.OnStatus(m, s)
 	}
 }
 
 // Ensure starts the server if needed and returns once it is connected. Starting goes
 // on for other callers when ctx ends.
-func (m *Manager) Ensure(ctx context.Context, name string) error {
+func (m *Manager) Ensure(ctx context.Context, name string) error { return m.ensure(ctx, name, nil) }
+
+func (m *Manager) ensure(ctx context.Context, name string, only *jscompat.Value) error {
 	m.mu.Lock()
 	e := m.servers[name]
 	switch {
+	case only != nil && (e == nil || e.Config != only):
+		m.mu.Unlock()
+		return ErrReplaced
 	case e == nil:
 		m.mu.Unlock()
 		return fmt.Errorf("MCP 서버 '%s'가 설정되어 있지 않습니다.", name)
@@ -191,7 +200,7 @@ func (m *Manager) Ensure(ctx context.Context, name string) error {
 		a := &attempt{done: make(chan struct{})}
 		e.attempt = a
 		m.starting.Add(1)
-		go m.start(e, a)
+		go m.start(e, a, e.Server)
 	}
 	a := e.attempt
 	m.mu.Unlock()
@@ -206,8 +215,9 @@ func (m *Manager) Ensure(ctx context.Context, name string) error {
 // Prefetch connects in the background, such as when a message mentions the server.
 func (m *Manager) Prefetch(name string) { go m.Ensure(m.ctx, name) }
 
-func (m *Manager) start(e *entry, a *attempt) {
-	s, err := open(m.ctx, e.Config, &e.stderr)
+func (m *Manager) start(e *entry, a *attempt, connecting Server) {
+	m.report(connecting)
+	s, err := open(m.ctx, e.Config, m.opt.Dir, &e.stderr)
 	var tools []Tool
 	if err == nil {
 		tools, err = s.list(m.ctx)
@@ -258,8 +268,10 @@ func (m *Manager) watch(e *entry, s *session) {
 		e.Status = Idle
 		m.computeModes()
 	}
+	snapshot := e.Server
 	m.mu.Unlock()
 	if gone {
+		m.report(snapshot)
 		s.close()
 	}
 }
@@ -289,7 +301,9 @@ func (m *Manager) stop(e *entry) <-chan struct{} {
 	s := e.release()
 	e.Status = Idle
 	m.computeModes()
+	snapshot := e.Server
 	go func() {
+		m.report(snapshot)
 		s.close()
 		close(done)
 	}()
@@ -340,11 +354,24 @@ func (m *Manager) Close() {
 
 // Call runs a tool. progress may be nil. The deadline moves with every progress report.
 func (m *Manager) Call(ctx context.Context, server, tool string, args *jscompat.Value, progress func(Progress)) (Result, error) {
-	if err := m.Ensure(ctx, server); err != nil {
+	return m.CallOnly(ctx, server, nil, tool, args, progress)
+}
+
+// ErrReplaced means that the server a call was meant for is registered differently now.
+var ErrReplaced = errors.New("MCP 서버 설정이 바뀌었습니다")
+
+// CallOnly is Call for the registration that has this Config, compared by identity. If
+// the server was registered again or removed, it returns ErrReplaced and calls nothing.
+func (m *Manager) CallOnly(ctx context.Context, server string, only *jscompat.Value, tool string, args *jscompat.Value, progress func(Progress)) (Result, error) {
+	if err := m.ensure(ctx, server, only); err != nil {
 		return Result{}, err
 	}
 	m.mu.Lock()
 	e := m.servers[server]
+	if only != nil && (e == nil || e.Config != only) {
+		m.mu.Unlock()
+		return Result{}, ErrReplaced
+	}
 	if e == nil || e.session == nil {
 		m.mu.Unlock()
 		return Result{}, fmt.Errorf("MCP 서버 '%s'의 연결이 끊겼습니다.", server)
@@ -382,6 +409,9 @@ func (m *Manager) filter(keep func(*entry) bool) (out []Server) {
 }
 
 func (m *Manager) Servers() []Server { return m.filter(func(*entry) bool { return true }) }
+
+// Dir is the folder where servers run that do not set cwd.
+func (m *Manager) Dir() string { return m.opt.Dir }
 
 func (m *Manager) Server(name string) (Server, bool) {
 	m.mu.Lock()
@@ -465,6 +495,13 @@ func (m *Manager) Mode(name string) string {
 		return mode
 	}
 	return "router"
+}
+
+// Modes lists the modes of the running servers.
+func (m *Manager) Modes() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.modes)
 }
 
 // DirectTools lists the tools the model sees without the router.

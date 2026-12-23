@@ -57,12 +57,12 @@ type session struct {
 
 var tokens atomic.Int64
 
-func open(ctx context.Context, cfg *jscompat.Value, diagnostic *tail) (*session, error) {
+func open(ctx context.Context, cfg *jscompat.Value, dir string, diagnostic *tail) (*session, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, connectTimeout, errTimeout)
 	defer cancel()
 	s := &session{tap: &tap{calls: map[string]*request{}, results: map[string]json.RawMessage{}}, progress: map[string]func(Progress){}}
 	s.closing, s.stop = context.WithCancel(context.Background())
-	transport, err := s.transport(cfg, diagnostic)
+	transport, err := s.transport(cfg, dir, diagnostic)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func open(ctx context.Context, cfg *jscompat.Value, diagnostic *tail) (*session,
 	return s, nil
 }
 
-func (s *session) transport(cfg *jscompat.Value, diagnostic *tail) (sdk.Transport, error) {
+func (s *session) transport(cfg *jscompat.Value, dir string, diagnostic *tail) (sdk.Transport, error) {
 	if address := cfg.Get("url").Text(); address != "" {
 		u, err := url.Parse(address)
 		if err != nil || u.Scheme == "" || u.Host == "" {
@@ -101,7 +101,12 @@ func (s *session) transport(cfg *jscompat.Value, diagnostic *tail) (sdk.Transpor
 		}
 		return &sdk.StreamableClientTransport{Endpoint: address, HTTPClient: client}, nil
 	}
-	spec := proc.StreamSpec{Dir: cfg.Get("cwd").Text(), Env: environment(cfg.Get("env")), Stderr: diagnostic}
+	if own := cfg.Get("cwd").Text(); filepath.IsAbs(own) || dir == "" {
+		dir = own
+	} else {
+		dir = filepath.Join(dir, own)
+	}
+	spec := proc.StreamSpec{Dir: dir, Env: environment(cfg.Get("env")), Stderr: diagnostic}
 	for _, a := range cfg.Get("args").Items() {
 		spec.Args = append(spec.Args, plain(a))
 	}

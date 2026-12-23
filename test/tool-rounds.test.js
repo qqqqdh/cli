@@ -8,7 +8,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Agent } from '../src/agent.js';
+import { core } from '../src/core.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
+import { McpManager } from '../src/mcp.js';
 
 const tool = (name, args) => ({ function: { name, arguments: args } });
 
@@ -19,7 +21,7 @@ async function fixture(t, next, maxTurns = 30, onEvent) {
   const agent = new Agent({ cwd, onEvent, mcpServers: ['catalog'],
     config: { ...DEFAULT_CONFIG, maxTurns, showStats: false },
     skills: { list: () => [], suggest: () => [] },
-    mcp: { directTools: () => [], relevantTo: () => [], uncatalogued: () => [],
+    mcp: { directTools: () => [], relevantTo: () => [], uncatalogued: () => [], sync: async () => {},
       search: () => { calls.search++; return [{ server: 'catalog', tool: { name: 'lookup', description: 'Look up records.' } }]; },
       resolve: () => { calls.resolve++; return null; } },
     ui: { confirm: async () => { calls.confirm++; return { allow: true }; } } });
@@ -104,12 +106,17 @@ test('different failed paths and a successful directory lookup let the model rec
 
 test('MCP error status distinguishes repeated failures from identical successful text', async t => {
   const f = await fixture(t, () => ({ tool_calls: [tool('mcp_call_tool', { name: 'catalog/lookup', arguments: {} })] }), 5);
-  f.agent.mcp.resolve = () => ({ server: 'catalog', tool: { name: 'lookup', annotations: { readOnlyHint: true } } });
-  let isError = true;
-  f.agent.mcp.call = async () => ({ text: 'ERROR: example text', isError });
+  // The core keeps tool lists in the home folder.
+  process.env.HOME = process.env.USERPROFILE = f.cwd;
+  core().close();
+  const mcp = f.agent.mcp = new McpManager(), log = path.join(f.cwd, 'log');
+  t.after(() => mcp.closeAll());
+  mcp.register('catalog', { command: process.execPath, args: [fileURLToPath(new URL('./mcp-fake.mjs', import.meta.url)), log] });
+  await mcp.ensure('catalog');
+  await fs.writeFile(log + '.fail', '');
   assert.equal((await f.run('lookup'))?.stopped, 'stalled');
   assert.equal(f.calls.model, 3);
-  isError = false;
+  await fs.rm(log + '.fail');
   assert.equal((await f.run('lookup again'))?.stopped, 'limit');
   assert.equal(f.calls.model, 8);
 });

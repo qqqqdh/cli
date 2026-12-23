@@ -71,5 +71,23 @@
     {"send": {"id": 6, "method": "session.reset", "params": {"sessionId": "s"}}, "expect": [{"id": 6, "result": {"plans": 2}}]},
     {"send": {"id": 7, "method": "tool.run", "params": {"sessionId": "s", "planId": "$plan"}}, "expect": [{"id": 7, "error": {"code": -32003}}]},
     {"send": {"id": 8, "method": "tool.plan", "params": {"sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "external", "args": {"name": "mcp__s__t", "label": "s/t", "mcp": true, "readOnly": true, "preview": "{}", "arguments": {"q": 1}}}}, "expect": [{"id": 8, "result": {"decision": "ask"}}]}
+  ] },
+  { "name": "MCP 서버 등록과 없는 서버", "steps": [
+    { "send": { "id": 2, "method": "mcp.connect", "params": { "name": "none" } }, "expect": [{ "id": 2, "error": { "code": -32000 } }] },
+    { "send": { "id": 3, "method": "mcp.register", "params": { "servers": { "off": { "command": "x", "disabled": true } }, "cwd": "$cwd", "directToolLimit": 20, "maxDirectTools": 30, "idleMs": 0, "duoTimeoutMs": 1000 } }, "expect": [
+      { "method": "mcp.status", "params": {} }, { "id": 3, "result": {} }] },
+    { "send": { "id": 4, "method": "mcp.connect", "params": { "name": "off" } }, "expect": [{ "method": "mcp.status" }, { "id": 4, "error": { "code": -32000 } }] },
+    { "send": { "id": 5, "method": "mcp.disconnect", "params": { "name": "off" } }, "expect": [{ "method": "mcp.status" }, { "id": 5, "result": {} }] },
+    { "send": { "id": 6, "method": "mcp.close", "params": {} }, "expect": [{ "id": 6, "result": {} }] }
+  ] },
+  { "name": "MCP 호출은 승인이 필요하고 제한 모드에서는 거부", "steps": [
+    { "send": { "id": 2, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "mcp", "args": { "server": "s", "tool": "t", "arguments": { "q": 1 } }, "restricted": true } }, "expect": [{ "id": 2, "result": { "decision": "deny", "stage": "policy", "planId": null } }] },
+    { "send": { "id": 3, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "mcp", "args": { "server": "s", "tool": "t", "arguments": [] } } }, "expect": [{ "id": 3, "error": { "code": -32602 } }] },
+    { "send": { "id": 4, "method": "tool.plan", "params": { "sessionId": "s", "runId": "r", "cwd": "$cwd", "tool": "mcp", "args": { "server": "s", "tool": "t", "arguments": { "q": 1 } } } }, "expect": [{ "id": 4, "result": { "decision": "ask" } }] },
+    { "send": { "id": 5, "method": "tool.run", "params": { "sessionId": "s", "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "seq": 1, "type": "tool:start" } },
+      { "id": "core-1", "method": "ui.confirm", "params": { "label": "s/t", "preview": "{\"q\":1}", "edits": false } }] },
+    { "send": { "id": "core-1", "result": { "allow": false, "planId": "$plan" } }, "expect": [
+      { "method": "event", "params": { "seq": 2, "type": "tool:end", "state": "error" } }, { "id": 5, "error": { "code": -32005 } }] }
   ] }
 ]

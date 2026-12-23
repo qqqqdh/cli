@@ -48,10 +48,11 @@ type Config struct {
 type Agent struct {
 	convo.Conversation
 	Config
-	Stats       struct{ Input, Output, Turns int }
-	definitions []*jscompat.Value
-	handlers    map[string]convo.Handler
-	edits       map[string]bool
+	Stats           struct{ Input, Output, Turns int }
+	definitions     []*jscompat.Value
+	configuredTools []*jscompat.Value
+	handlers        map[string]convo.Handler
+	edits           map[string]bool
 }
 
 func message(role, content string) *jscompat.Value {
@@ -95,7 +96,32 @@ func New(c Config) *Agent {
 		_ = def.Set("function", fn)
 		a.definitions = append(a.definitions, def)
 	}
+	a.configuredTools = a.definitions
 	return a
+}
+
+// SelectModel keeps the conversation and resets the tools fallback only when
+// switching models. Call between turns, like Warm.
+func (a *Agent) SelectModel(model string, window int) {
+	if a.Model != model {
+		a.Model = model
+		a.definitions = a.configuredTools
+	}
+	a.Config.NumCtx, a.Conversation.NumCtx = window, window
+	a.Conversation.Threshold = max(1, min(a.Config.Threshold, window))
+	if a.Options.Kind() != jscompat.Object {
+		a.Options = jscompat.NewObject()
+	} else {
+		a.Options = a.Options.Clone()
+	}
+	_ = a.Options.Set("num_ctx", window)
+}
+
+// PreviewCompact returns a proposed summary without committing a checkpoint.
+// Only the caller can decide whether a completed result is still wanted.
+func (a *Agent) PreviewCompact(ctx context.Context, focus string) (*convo.Compacted, error) {
+	c := a.Conversation
+	return c.Compact(ctx, a.definitions, focus, len(c.Messages))
 }
 
 // Warm sends a single non-streaming token request without adding a turn.

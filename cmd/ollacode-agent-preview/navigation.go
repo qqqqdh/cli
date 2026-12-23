@@ -14,6 +14,7 @@ import (
 type page struct {
 	title, topic string
 	help         bool
+	pickModel    bool
 	filter       string
 	change       *editor
 	lines        []string
@@ -51,6 +52,10 @@ func (m *chat) pageLines() []string {
 				rows = append(rows, "--edit 경로")
 			case "changes":
 				rows = ui.WrapWords("/changes\n최근 편집 한 건 보기 · 읽기 전용", w)
+			case "model":
+				rows = ui.WrapWords("/model [설치된 이름]\n로컬 Ollama만 지원 · ↑↓ 선택 · Enter 적용 · 현재 실행에만 적용", w)
+			case "window":
+				rows = append(rows, "/window 2048~2000000 | default · 현재 실행에만 적용")
 			case "bind":
 				rows = append(rows, "현재 실행에만 적용")
 			}
@@ -64,6 +69,9 @@ func (m *chat) pageLines() []string {
 	return rows
 }
 func (m *chat) pageView() tea.View {
+	if m.panel.pickModel {
+		return m.modelView()
+	}
 	rows := m.pageLines()
 	n := m.pageSize()
 	top := min(m.panel.top, max(0, len(rows)-n))
@@ -84,6 +92,12 @@ func (m *chat) renderLines(lines []string) tea.View {
 	return tea.NewView(strings.Join(lines, "\n"))
 }
 func (m *chat) pageKey(k string) bool {
+	if k == "enter" && m.panel.pickModel {
+		name := m.panel.lines[m.panel.top]
+		m.panel = nil
+		m.chooseModel(name)
+		return true
+	}
 	if k == "esc" || k == "enter" || k == "q" || k == "ctrl+c" {
 		m.panel = nil
 		return true
@@ -93,7 +107,12 @@ func (m *chat) pageKey(k string) bool {
 		return false
 	}
 	p, n := m.panel, m.pageSize()
-	last := max(0, len(m.pageLines())-n)
+	var last int
+	if p.pickModel {
+		last = len(p.lines) - 1
+	} else {
+		last = max(0, len(m.pageLines())-n)
+	}
 	p.top = min(p.top, last)
 	switch k {
 	case "up":
@@ -184,6 +203,9 @@ func (m *chat) choices() []choice {
 	}
 	for _, c := range matches(q) {
 		desc := c.desc
+		if c.name == "model" {
+			desc = "로컬 Ollama 모델 선택 · 현재 실행에만 적용"
+		}
 		if c.run == nil {
 			desc = "미지원 · " + desc
 		}

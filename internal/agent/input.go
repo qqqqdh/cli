@@ -19,8 +19,12 @@ type Input struct {
 	Images                 []Image
 }
 
+func (a *Agent) EstimatedTokens() int {
+	return convo.EstimatedTokens(convo.ContextMessages(a.Messages, a.Checkpoint), a.definitions)
+}
+
 func (a *Agent) WebLimit() int {
-	used := convo.EstimatedTokens(convo.ContextMessages(a.Messages, a.Checkpoint), a.definitions)
+	used := a.EstimatedTokens()
 	return min(3000, max(0, (a.Conversation.NumCtx-used-1000)*3/5))
 }
 

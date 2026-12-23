@@ -30,6 +30,9 @@ type chat struct {
 	media            *media
 	menu             *imageMenu
 	panel            *page
+	job              *modelJob
+	windows          map[string]int
+	defaultWindow    int
 	nav              navigation
 	bindings         map[string]string
 	history          *history
@@ -43,6 +46,7 @@ type chat struct {
 	draft            []rune
 	cursor           int
 	transcript, note string
+	thinking         string
 	rows, top        int
 	reviewing        bool
 	quitting         bool
@@ -54,6 +58,9 @@ func interactive(m *chat, out io.Writer) error {
 	m.send = p.Send
 	_, err := p.Run()
 	m.media.cancel()
+	if m.job != nil {
+		m.job.cancel()
+	}
 	m.turns.Interrupt(true)
 	if err == nil {
 		return m.exitErr
@@ -154,6 +161,8 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rows = max(1, v.Height-4)
 		m.width = max(2, v.Width)
 		m.layoutApproval()
+	case modelResult:
+		m.finishModel(v)
 	case clipResult:
 		m.finishClip(v)
 	case *approval:
@@ -165,7 +174,15 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.turns.Accepts(v.turn) {
 			return m, nil
 		}
+		if v.kind != "thinking" {
+			m.thinking = ""
+		}
 		switch v.kind {
+		case "thinking":
+			// Keep a bounded status preview out of the transcript and saved answer.
+			tail := []rune(m.thinking + v.text)
+			limit := max(1, min(160, m.cols()/2-4))
+			m.thinking = string(tail[max(0, len(tail)-limit):])
 		case "text":
 			m.transcript += v.text
 			m.note = ""
@@ -178,6 +195,7 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.turn != m.current {
 			return m, nil
 		}
+		m.thinking = ""
 		if m.turns.Accepts(v.turn) {
 			m.note = ""
 			if v.err != nil {
@@ -206,6 +224,9 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.start()
 	case tea.PasteMsg:
+		if m.job != nil {
+			return m, nil
+		}
 		if m.panel != nil && m.panel.filter != "" {
 			m.filterPage(v.Content)
 			return m, nil
@@ -216,6 +237,18 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if m.quitting {
 			return m, nil
+		}
+		if m.job != nil {
+			switch v.String() {
+			case "esc", "ctrl+c", "ctrl+x", "ctrl+d":
+				m.job.cancel()
+				m.note = "중단 중"
+				if v.String() != "ctrl+x" && v.String() != "ctrl+d" {
+					return m, nil
+				}
+			default:
+				return m, nil
+			}
 		}
 		if m.menu != nil {
 			if v.String() != "ctrl+d" && v.String() != "ctrl+x" {
@@ -370,7 +403,11 @@ func (m *chat) View() tea.View {
 		}
 		history = strings.Join(lines[top:min(top+m.rows, len(lines))], "\n")
 	}
+	note := m.note
+	if m.thinking != "" {
+		note = "추론 · " + jscompat.Collapse(m.thinking)
+	}
 	line := string(m.draft[:m.cursor]) + "│" + string(m.draft[m.cursor:])
 	return tea.NewView(fmt.Sprintf("%s\n%s\n%s %d건 · F1 홈 · / 명령 · Enter 전송/예약 · Tab 우선 · Esc 중단 · Ctrl+P 보류 · Ctrl+X 취소 · Ctrl+D 종료\n› %s",
-		clean(history), clean(m.note), status, len(m.turns.Items), clean(line)))
+		clean(history), clean(note), status, len(m.turns.Items), clean(line)))
 }

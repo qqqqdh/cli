@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,11 +16,43 @@ import (
 
 // Reuse the test binary as both the short-lived CLI and its detached worker.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && (os.Args[1] == "queue" || os.Args[1] == "queue-worker" || os.Args[1] == "service" || os.Args[1] == "service-worker") {
+	if len(os.Args) > 1 && (os.Args[1] == "queue" || os.Args[1] == "queue-worker" || os.Args[1] == "service" || os.Args[1] == "service-worker" || os.Args[1] == "update") {
 		main()
 		return
 	}
 	os.Exit(m.Run())
+}
+
+func TestUpdatePreview(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".ollacode", "updates")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "manifest.json")
+	if err := os.WriteFile(file, []byte(`{"version":"2.0.9"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state := fmt.Sprintf(`{"channel":{"file":%q},"checked":123}`, file)
+	if err := os.WriteFile(filepath.Join(root, "state.json"), []byte(state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "update", "check", "--base-version", "2.0.10")
+	cmd.Dir = home
+	cmd.Env = append(cmd.Environ(), "HOME="+home, "USERPROFILE="+home, "PATH="+home)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "최신 상태" {
+		t.Fatal(string(out), err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "state.json")); err != nil || string(got) != state {
+		t.Fatal("state changed", err)
+	}
+	if err := run([]string{"update", "install"}); err != errUsage {
+		t.Fatal(err)
+	}
 }
 
 func TestServiceLifecycle(t *testing.T) {

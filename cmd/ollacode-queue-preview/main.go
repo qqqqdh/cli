@@ -1,4 +1,4 @@
-// Command ollacode-queue-preview exercises the native queue, service and validation entry points
+// Command ollacode-queue-preview exercises the native queue, service, update and validation entry points
 // without replacing the installed CLI or changing the JS bridge.
 package main
 
@@ -16,10 +16,11 @@ import (
 	"github.com/qqqqdh/ollacode/internal/proc"
 	"github.com/qqqqdh/ollacode/internal/service"
 	"github.com/qqqqdh/ollacode/internal/team/verify"
+	"github.com/qqqqdh/ollacode/internal/update"
 )
 
 var errFailed = errors.New("검증 실패")
-var errUsage = errors.New("queue, service, verify --node <Node.js 절대 경로> <파일> 또는 isolate <파일> 명령을 입력하세요.")
+var errUsage = errors.New("queue, service, update check --base-version <버전>, verify --node <Node.js 절대 경로> <파일> 또는 isolate <파일> 명령을 입력하세요.")
 
 func validation(args []string) error {
 	var check verify.Check
@@ -63,6 +64,26 @@ func run(args []string) error {
 		return errUsage
 	}
 	switch args[0] {
+	case "update":
+		if len(args) != 4 || args[1] != "check" || args[2] != "--base-version" {
+			return errUsage
+		}
+		home, err := config.UserHome()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer cancel()
+		version, err := update.Check(ctx, filepath.Join(home.Dir(), "updates"), args[3])
+		if err != nil {
+			return err
+		}
+		if version == "" {
+			fmt.Println("최신 상태")
+		} else {
+			fmt.Println("업데이트 후보 " + version + " · 서명 검증 완료 · 미설치")
+		}
+		return nil
 	case "verify", "isolate":
 		return validation(args)
 	case "queue", "queue-worker", "service", "service-worker", "service-login":

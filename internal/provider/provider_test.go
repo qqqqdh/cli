@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -72,6 +73,18 @@ func TestMain(m *testing.M) {
 
 func js(t *testing.T, home string, calls ...row) []*jscompat.Value {
 	t.Helper()
+	out, stderr, err := work(t, home, calls...)
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, stderr)
+	}
+	v, err := jscompat.Parse(out)
+	must(t, err)
+	return v.Items()
+}
+
+// work runs the JavaScript worker and returns its output, its diagnostics and how it ended.
+func work(t *testing.T, home string, calls ...row) ([]byte, string, error) {
+	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node가 없어 JS와 비교하지 못함")
 	}
@@ -87,12 +100,7 @@ func js(t *testing.T, home string, calls ...row) []*jscompat.Value {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("node: %v\n%s", err, stderr.String())
-	}
-	v, err := jscompat.Parse(out)
-	must(t, err)
-	return v.Items()
+	return out, stderr.String(), err
 }
 
 func same(t *testing.T, what string, got, want any) bool {
@@ -557,6 +565,78 @@ func replay(t *testing.T, cases []request) {
 	must(t, err)
 	if strings.Contains(string(log), strings.Repeat("a1", 12)) {
 		t.Error("a secret reached a program")
+	}
+}
+
+// TestWorkerReportsBrokenCancellation makes the cancellation of the JavaScript side go wrong.
+// The worker must fail with the cause and leave no program, not report a cancelled call.
+func TestWorkerReportsBrokenCancellation(t *testing.T) {
+	t.Parallel()
+	script, err := json.Marshal(liveAnswers["claude"])
+	must(t, err)
+	chat := func(c request) row { c.Cancel = true; return row{"chat", nil, []request{c}} }
+	live := func(n int) row {
+		return row{"live", nil, map[string]any{"provider": "claude", "asks": []ask{{fmt.Sprint("#", n), true}}}}
+	}
+	const locked, silent, early = "cannot be deleted", "did not report", "ended without the cancellation"
+	for _, c := range []struct {
+		name string
+		call row
+		want string
+		code string
+	}{
+		{"chat locked", chat(request{Provider: "claude", Hang: true}), locked, "code: 'E"},
+		{"chat silent", chat(request{Provider: "antigravity", Stdout: []string{"null"}}), silent, "ENOENT"},
+		{"chat failed", chat(request{Provider: "claude", Stderr: "boom", Exit: 2}), early, "boom"},
+		{"live locked", live(4), locked, "code: 'E"},
+		{"live answered", live(0), early, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			log, pid := filepath.Join(home, "log"), filepath.Join(home, "pid")
+			vars := map[string]string{"FAKE_LOG": log, "FAKE_PID": pid, "FAKE_WAIT": "5000"}
+			if c.call[0] == "live" {
+				vars["FAKE_LIVE"] = string(script)
+			}
+			if c.want == locked { // like a lasting lock, a folder cannot be unlinked
+				vars["FAKE_WAIT"] = "1500"
+				must(t, os.Mkdir(log+".hang", 0o700))
+			}
+			c.call[1] = vars
+			out, stderr, err := work(t, home, c.call)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(out) > 0 || !strings.Contains(stderr, c.want) || !strings.Contains(stderr, c.code) {
+				t.Errorf("%v %s\n%s", err, out, stderr)
+			}
+			id, err := os.ReadFile(pid)
+			must(t, err)
+			var n int
+			_, err = fmt.Sscan(string(id), &n)
+			must(t, err)
+			if running(n) {
+				t.Error("the program is still running:", n)
+			}
+		})
+	}
+}
+
+// running reports whether the program lives on. A hanging one would for a minute.
+func running(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS != "windows" {
+		return p.Signal(syscall.Signal(0)) == nil
+	}
+	ended := make(chan struct{})
+	go func() { _, _ = p.Wait(); close(ended) }() // waits for any program on Windows
+	select {
+	case <-ended:
+		return false
+	case <-time.After(time.Second):
+		return true
 	}
 }
 

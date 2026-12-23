@@ -36,6 +36,9 @@ func main() {
 	args := os.Args[1:]
 	dir, _ := os.Getwd()
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if file := os.Getenv("FAKE_PID"); file != "" { // the last program that was started
+		_ = os.WriteFile(file, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
 	record(map[string]any{"name": name, "args": args, "dir": filepath.Base(dir), "child": os.Getenv("OLLACODE_DUO_CHILD")})
 	switch {
 	case slices.Contains(args, "--help"):

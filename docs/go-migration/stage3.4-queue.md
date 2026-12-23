@@ -54,4 +54,4 @@ go test -race -count=3 ./internal/service ./cmd/ollacode-queue-preview
 위 검사를 통과했다. Windows 경합 검사에는 MSYS2 UCRT64 GCC와 영문 임시 경로를 사용했다.
 Linux amd64 및 macOS arm64는 교차 빌드만 확인했다.
 실제 모델 계정, 다른 OS에서의 실행, 제품 CLI 연결, 전체 회귀와 독립 QA는 미검증이다.
-서비스 서버, 자동 시작, Docker 격리 및 업데이트는 별도 이전 대상이다.
+서비스 서버와 자동 시작은 [후속 이전 기록](stage3.4-service.md)에 정리했다. Docker 격리와 업데이트는 별도 이전 대상이다.

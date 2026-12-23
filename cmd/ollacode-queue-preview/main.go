@@ -1,4 +1,4 @@
-// Command ollacode-queue-preview exercises the native queue entry points
+// Command ollacode-queue-preview exercises the native queue and service entry points
 // without replacing the installed CLI or changing the JS bridge.
 package main
 
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/qqqqdh/ollacode/internal/config"
@@ -23,8 +24,13 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) == 0 || (args[0] != "queue" && args[0] != "queue-worker") {
-		return errors.New("queue add 요청 | list | show ID | cancel ID | resume ID")
+	if len(args) == 0 {
+		return errors.New("queue 또는 service 명령을 입력하세요.")
+	}
+	switch args[0] {
+	case "queue", "queue-worker", "service", "service-worker", "service-login":
+	default:
+		return errors.New("queue 또는 service 명령을 입력하세요.")
 	}
 	home, err := config.UserHome()
 	if err != nil {
@@ -33,6 +39,17 @@ func run(args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
+	}
+	if args[0] == "service-login" {
+		if len(args) != 3 || !filepath.IsAbs(args[1]) {
+			return errors.New("시작 경로 변경 감지")
+		}
+		key, err := config.ProjectKey(args[1])
+		if err != nil || key != args[2] {
+			return errors.New("시작 경로 변경 감지")
+		}
+		cwd = args[1]
+		args = []string{"service", "start"}
 	}
 	q := service.Queue{Home: home, Dir: cwd, Launch: proc.StartQueueWorker, Notify: func(s string) { fmt.Fprintln(os.Stderr, s) }}
 	if args[0] == "queue-worker" {
@@ -59,7 +76,17 @@ func run(args []string) error {
 			return err
 		}
 	}
-	text, err := q.Command(strings.Join(args[1:], " "))
+	input := strings.Join(args[1:], " ")
+	var text string
+	if args[0] == "queue" {
+		text, err = q.Command(input)
+	} else {
+		server := service.Server{Home: home, Dir: cwd, Limit: q.Limit, Models: q.Models, Notify: q.Notify, Launch: proc.StartServiceWorker}
+		if args[0] == "service-worker" {
+			return server.Serve(context.Background())
+		}
+		text, err = server.Command(context.Background(), input)
+	}
 	if err == nil {
 		fmt.Println(text)
 	}

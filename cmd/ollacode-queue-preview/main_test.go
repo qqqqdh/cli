@@ -15,11 +15,60 @@ import (
 
 // Reuse the test binary as both the short-lived CLI and its detached worker.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && (os.Args[1] == "queue" || os.Args[1] == "queue-worker") {
+	if len(os.Args) > 1 && (os.Args[1] == "queue" || os.Args[1] == "queue-worker" || os.Args[1] == "service" || os.Args[1] == "service-worker") {
 		main()
 		return
 	}
 	os.Exit(m.Run())
+}
+
+func TestServiceLifecycle(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cli := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, exe, append([]string{"service"}, args...)...)
+		cmd.Dir = root
+		cmd.Env = append(cmd.Environ(), "HOME="+home, "USERPROFILE="+home, "APPDATA="+home, "PATH="+home, "OLLACODE_CLI_ISOLATION=native")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := run([]string{"service-login", root, "wrong key"}); err == nil {
+		t.Fatal("wrong project key accepted")
+	}
+	if !strings.Contains(cli("autostart", "on"), " ON ") || !strings.Contains(cli("autostart", "off"), " OFF ") {
+		t.Fatal("autostart")
+	}
+	id := cli("submit", "a | b | c")
+	cli("cancel", id)
+	s := service.Server{Home: config.Home(home), Dir: root}
+	defer s.Command(context.Background(), "stop")
+	started := cli("start")
+	pid, ok := strings.CutPrefix(started, "서버 시작 ")
+	if !ok || pid == "" || cli("start") != "이미 실행 중 "+pid {
+		t.Fatal(started)
+	}
+	for !strings.HasPrefix(cli("show", id), "취소\n") {
+		if ctx.Err() != nil {
+			t.Fatal("task was not cancelled")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	cli("stop")
+	for !strings.HasPrefix(cli("status"), "서버 꺼짐") {
+		if ctx.Err() != nil {
+			t.Fatal("service did not stop")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func TestDetachedOffline(t *testing.T) {

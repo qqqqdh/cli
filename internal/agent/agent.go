@@ -36,6 +36,7 @@ type Config struct {
 	Restricted, Interactive, Economy, ShowThinking bool
 	Think, KeepAlive, Options                      *jscompat.Value
 	Tools                                          []Tool
+	Ollama                                         *ollama.Client
 	Chat                                           func(context.Context, ollama.Request) iter.Seq2[*jscompat.Value, error]
 	// Execute must authorize each validated call before performing any action.
 	Execute    func(context.Context, string, *jscompat.Value) Outcome
@@ -61,6 +62,9 @@ func message(role, content string) *jscompat.Value {
 }
 
 func New(c Config) *Agent {
+	if c.Chat == nil && c.Ollama != nil {
+		c.Chat = c.Ollama.Chat
+	}
 	if c.Resolve == nil {
 		c.Resolve = func(string) bool { return false }
 	}
@@ -212,7 +216,8 @@ func (a *Agent) request(ctx context.Context, first bool, web string) (response, 
 		}
 		if first && web != "" {
 			last := len(msgs) - 1
-			msgs[last] = message("user", web+"\n\n사용자 요청\n"+msgs[last].Get("content").Text())
+			msgs[last] = msgs[last].Clone()
+			_ = msgs[last].Set("content", web+"\n\n사용자 요청\n"+msgs[last].Get("content").Text())
 		}
 		a.Emit("busy", a.Model+" 생각 중")
 		out, err := a.collect(ctx, ollama.Request{Model: a.Model, Messages: msgs, Tools: a.definitions, Options: a.Options, Think: a.Think, KeepAlive: a.KeepAlive}, false)
@@ -251,13 +256,11 @@ func (a *Agent) stop(reason, text string) (string, error) {
 // Run returns "" for a completed request, "limit" or "stalled" for a stop.
 // web is transient context: it never becomes part of the transcript.
 func (a *Agent) Run(ctx context.Context, text, web string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if a.Chat == nil || a.MaxTurns < 1 || a.Conversation.NumCtx < 1 || a.Conversation.Threshold < 1 {
-		return "", errors.New("에이전트 설정 오류")
-	}
-	a.Messages = append(a.Messages, message("user", text))
+	return a.RunInput(ctx, Input{Text: text, Web: web})
+}
+
+func (a *Agent) runMessage(ctx context.Context, user *jscompat.Value, web string) (string, error) {
+	a.Messages = append(a.Messages, user)
 	p := newProgress()
 	reminded := false
 	for turn := 0; turn < a.MaxTurns; turn++ {

@@ -90,7 +90,7 @@ func checkBlocked(t *testing.T, root, id string, home config.Home, reason string
 }
 
 func TestResumeRechecksAfterConfirmation(t *testing.T) {
-	for _, change := range []string{"original", "patch", "state", "inbox", "cancel"} {
+	for _, change := range []string{"original", "patch", "state", "unknownField", "unknownFieldRetry", "inbox", "cancel"} {
 		t.Run(change, func(t *testing.T) {
 			root, plan, opt := setupTeam(t)
 			plan["codex"] = Task{"second", []string{"claude"}}
@@ -121,13 +121,17 @@ func TestResumeRechecksAfterConfirmation(t *testing.T) {
 						t.Fatal(err)
 					}
 					put(t, r.Dir(), "claude.patch", diff)
-				case "state":
-					// Even a different, internally consistent plan is stale.
+				case "state", "unknownField", "unknownFieldRetry":
 					data, err := os.ReadFile(r.path("state.json"))
 					if err != nil {
 						t.Fatal(err)
 					}
-					put(t, r.Dir(), "state.json", strings.ReplaceAll(string(data), "second", "reassigned"))
+					updated := strings.ReplaceAll(string(data), "second", "reassigned")
+					if change != "state" {
+						// Only add a field that decoding into record would discard.
+						updated = strings.Replace(string(data), "{", `{"recoveryNote":"keep me",`, 1)
+					}
+					put(t, r.Dir(), "state.json", updated)
 				case "inbox":
 					put(t, r.path("codex"), ".ollacode-"+id+".inbox", strings.Repeat("x", inboxLimit+1))
 				case "cancel":
@@ -140,7 +144,12 @@ func TestResumeRechecksAfterConfirmation(t *testing.T) {
 				t.Error("launched after confirmation became stale")
 				return provider.Result{}, errors.New("unexpected launch")
 			}
-			_, err = Resume(ctx, root, id, opt)
+			if change == "unknownFieldRetry" {
+				r.opt = opt
+				err = r.Retry(ctx)
+			} else {
+				_, err = Resume(ctx, root, id, opt)
+			}
 			if before == nil || err == nil || change == "cancel" && !errors.Is(err, context.Canceled) {
 				t.Fatalf("confirmed=%t err=%v", before != nil, err)
 			}

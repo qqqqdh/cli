@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +61,7 @@ type Run struct {
 	root, dir string
 	opt       Options
 	state     record
+	stateHash [sha256.Size]byte // Includes fields discarded when decoding state.json.
 	patches   map[string]string
 	reviewed  string
 	mu        sync.Mutex
@@ -78,7 +80,11 @@ func (r *Run) save(status string) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(r.path("state.json"), data, 0600)
+	if err := atomicfile.Write(r.path("state.json"), data, 0600); err != nil {
+		return err
+	}
+	r.stateHash = sha256.Sum256(data)
+	return nil
 }
 
 // Start creates four detached worktrees after confirmation. A failed run is returned for inspection or retry.
@@ -200,7 +206,8 @@ func (r *Run) Retry(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if current.root != r.root || current.dir != r.dir || !reflect.DeepEqual(current.state, r.state) || !maps.Equal(current.patches, r.patches) {
+	if current.root != r.root || current.dir != r.dir || current.stateHash != r.stateHash ||
+		!reflect.DeepEqual(current.state, r.state) || !maps.Equal(current.patches, r.patches) {
 		return errors.New("중단 기록 또는 패치가 변경되었습니다. 복구 상태를 다시 확인하세요.")
 	}
 	return r.execute(ctx)

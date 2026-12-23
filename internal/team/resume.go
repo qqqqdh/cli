@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -82,6 +83,7 @@ func (r *Run) restore(ctx context.Context, dir *os.Root) error {
 	if err = json.Unmarshal(data, s); err != nil {
 		return blocked("state.json 손상", err)
 	}
+	r.stateHash = sha256.Sum256(data)
 	if s.Status != "중단" || len(s.History) == 0 || s.History[len(s.History)-1] != s.Status || s.Base == "" || s.Workers == nil || s.Reports == nil || len(s.Tasks) != len(workers) || len(s.Plan) != len(workers) || s.Current != "" || len(s.Remaining) != 0 || s.ReviewedTree != "" {
 		return blocked("중단 상태 불일치", invalid)
 	}

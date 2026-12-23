@@ -132,14 +132,29 @@ func TestInspectRecovery(t *testing.T) {
 			t.Error("launched with an unsafe inbox")
 			return provider.Result{}, errors.New("unexpected launch")
 		}
-		// The inbox can change after the preview and before Resume.
-		put(t, r.Dir(), dest, full+"x")
-		before := recoverySnapshot(t, root, string(opt.Home))
-		if got, err := Resume(ctx, root, id, retry); err == nil || got != nil {
-			t.Errorf("oversized inbox accepted: run=%t err=%v", got != nil, err)
+		checkUnsafeInbox := func(t *testing.T) {
+			t.Helper()
+			before := recoverySnapshot(t, root, string(opt.Home))
+			if got, err := Resume(ctx, root, id, retry); err == nil || got != nil {
+				t.Errorf("unsafe inbox accepted: run=%t err=%v", got != nil, err)
+			}
+			checkSnapshot(t, before, recoverySnapshot(t, root, string(opt.Home)))
+			checkBlocked(t, root, id, opt.Home, "codex 수신함 크기 초과 또는 확인 실패")
 		}
-		checkSnapshot(t, before, recoverySnapshot(t, root, string(opt.Home)))
-		checkBlocked(t, root, id, opt.Home, "codex 수신함 크기 초과 또는 확인 실패")
+		// The inbox can change after the preview and before Resume.
+		t.Run("oversized", func(t *testing.T) {
+			put(t, r.Dir(), dest, full+"x")
+			checkUnsafeInbox(t)
+		})
+		t.Run("directory", func(t *testing.T) {
+			if err := os.Remove(r.path(dest)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(r.path(dest), 0700); err != nil {
+				t.Fatal(err)
+			}
+			checkUnsafeInbox(t)
+		})
 	})
 	for _, tc := range []struct{ path, reason string }{
 		{"codex.patch", "codex.patch 잔존 또는 확인 실패"},

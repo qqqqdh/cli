@@ -52,16 +52,25 @@ func readBounded(home config.Home, dir, name string, limit int64) ([]byte, error
 	return data, nil
 }
 
+func checkImage(dir, name string) error {
+	info, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxImageBytes {
+		return errors.New("일반 이미지 파일만 첨부할 수 있습니다 (최대 20 MB).")
+	}
+	return nil
+}
+
 func attachments(home config.Home, dir string, paths []string) ([]agent.Image, error) {
 	var out []agent.Image
 	for _, p := range paths {
 		name := filepath.ToSlash(filepath.Clean(p))
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".png", ".jpeg", ".jpg", ".webp", ".gif", ".bmp":
-		default:
+		if !imagePath(name) {
 			return nil, fmt.Errorf("이미지 파일이 아닙니다: %s", p)
 		}
-		b, err := readBounded(home, dir, name, 20_000_000)
+		b, err := readBounded(home, dir, name, maxImageBytes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

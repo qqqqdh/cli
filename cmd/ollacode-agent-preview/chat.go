@@ -27,6 +27,8 @@ type chat struct {
 	ctx              context.Context
 	a                *agent.Agent
 	editor           *editor
+	media            *media
+	menu             *imageMenu
 	history          *history
 	dialog           *approval
 	preview          []string
@@ -48,6 +50,7 @@ func interactive(m *chat, out io.Writer) error {
 	p := tea.NewProgram(m, tea.WithContext(m.ctx), tea.WithOutput(out))
 	m.send = p.Send
 	_, err := p.Run()
+	m.media.cancel()
 	m.turns.Interrupt(true)
 	if err == nil {
 		return m.exitErr
@@ -71,6 +74,9 @@ func (m *chat) start() tea.Cmd {
 	}
 	if err := m.journal(); err != nil {
 		if t != nil {
+			if m.media != nil {
+				m.media.staged = nil
+			}
 			m.turns.Finish(t, true)
 			m.current = nil
 			m.turns.Items = append([]string{t.Text}, m.turns.Items...)
@@ -81,6 +87,9 @@ func (m *chat) start() tea.Cmd {
 	}
 	if t == nil {
 		return nil
+	}
+	if m.media != nil {
+		m.media.active, m.media.staged = m.media.staged, nil
 	}
 	if m.editor != nil {
 		m.a.Execute = m.editor.executor(t, m.send)
@@ -114,8 +123,18 @@ func (m *chat) submit(priority bool) tea.Cmd {
 		return nil
 	}
 	var err error
+	var cmd tea.Cmd
 	m.note = ""
 	switch {
+	case text == "/image" || strings.HasPrefix(text, "/image ") || text == "/attachments":
+		cmd, err = m.imageCommand(text)
+		if err == nil {
+			m.draft = nil
+			m.cursor = 0
+			return cmd
+		}
+	case m.media != nil && len(m.media.staged) > 0 && (strings.HasPrefix(text, "/recover ") || strings.HasPrefix(text, "/resume ")):
+		err = fmt.Errorf("대화 전환 전에 Ctrl+G로 대기 이미지를 제거하세요.")
 	case text == "/undo" || text == "/sessions" || text == "/resume" || strings.HasPrefix(text, "/resume ") || text == "/recover" || strings.HasPrefix(text, "/recover "):
 		err = m.local(text)
 	case text == "/pending":
@@ -143,6 +162,8 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rows = max(1, v.Height-4)
 		m.width = max(2, v.Width)
 		m.layoutApproval()
+	case clipResult:
+		m.finishClip(v)
 	case *approval:
 		m.showApproval(v)
 	case output:
@@ -172,6 +193,9 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.answer(false)
 		m.turns.Finish(v.turn, v.err != nil || v.stop != "")
+		if m.media != nil {
+			m.media.active = nil
+		}
 		err := m.save()
 		m.current = nil
 		if err != nil {
@@ -187,12 +211,28 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.start()
 	case tea.PasteMsg:
-		if m.dialog == nil && !m.quitting {
+		if m.dialog == nil && m.menu == nil && !m.quitting {
 			m.insert(v.Content)
 		}
 	case tea.KeyPressMsg:
 		if m.quitting {
 			return m, nil
+		}
+		if m.menu != nil {
+			if v.String() != "ctrl+d" && v.String() != "ctrl+x" {
+				m.menuKey(v.String())
+				return m, nil
+			}
+			m.menu = nil
+		}
+		if m.media != nil && m.media.loading != nil {
+			switch v.String() {
+			case "esc", "ctrl+c", "ctrl+x", "ctrl+d":
+				m.media.cancel()
+				m.note = "클립보드 읽기 취소"
+			case "enter", "tab", "ctrl+g":
+				return m, nil
+			}
 		}
 		if m.dialog != nil {
 			switch v.String() {
@@ -236,7 +276,12 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "esc", "ctrl+c":
 			m.turns.Interrupt(false)
+		case "ctrl+g":
+			m.manageImages()
 		case "ctrl+x":
+			if m.media != nil {
+				m.media.staged = nil
+			}
 			m.turns.Interrupt(true)
 			if err := m.journal(); err != nil {
 				m.note = err.Error()
@@ -296,9 +341,15 @@ func (m *chat) View() tea.View {
 	if m.dialog != nil {
 		return m.reviewView()
 	}
+	if m.menu != nil {
+		return m.menuView()
+	}
 	status := "대기"
 	if m.turns.Paused {
 		status = "보류"
+	}
+	if m.media != nil && (len(m.media.staged) > 0 || m.media.mentions) {
+		status = fmt.Sprintf("Ctrl+G 이미지 관리 · 대기 이미지 %d · %s", len(m.media.staged), status)
 	}
 	history := m.transcript
 	if m.rows > 0 {

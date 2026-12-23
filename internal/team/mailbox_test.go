@@ -95,6 +95,40 @@ console.log(JSON.stringify([result,...m.history,...['claude','codex','antigravit
 	}
 }
 
+func TestInboxPreservesMessages(t *testing.T) {
+	_, dir := room(t)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	dest := filepath.Join("codex", prefix+".inbox")
+	for _, size := range []int{32767, 32768, 32769, inboxLimit, inboxLimit + 1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			m := mailbox{root: root, prefix: prefix, seen: map[string]bool{}, report: func(string) {}}
+			want := strings.Repeat("x", size-1) + "\n"
+			put(t, dir, dest, want)
+			for _, body := range []string{"첫째", "둘째"} {
+				err := m.deliver(body, "user", "codex", body)
+				if size >= inboxLimit {
+					if err == nil || len(m.history) != 0 || len(m.seen) != 0 {
+						t.Fatal("oversized inbox accepted")
+					}
+				} else {
+					if err != nil {
+						t.Fatal(err)
+					}
+					want += "user → codex " + body + "\n"
+				}
+				got, err := root.ReadFile(dest)
+				if err != nil || string(got) != want {
+					t.Fatalf("got %d bytes, want %d: %v", len(got), len(want), err)
+				}
+			}
+		})
+	}
+}
+
 func TestMailLimitsAndRetry(t *testing.T) {
 	home, dir := room(t)
 	for _, bad := range [][3]string{{"../", "all", "msg"}, {testID, "../", "msg"}, {testID, "all", " "}} {

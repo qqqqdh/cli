@@ -45,6 +45,8 @@ func git(ctx context.Context, dir, input string, args ...string) (string, error)
 	return string(out), err
 }
 
+var errBaseChanged = errors.New("커밋한 Git 루트와 깨끗한 작업 폴더가 필요합니다. 현재 변경을 먼저 보존하세요.")
+
 func cleanBase(ctx context.Context, root, base string) (string, error) {
 	head, err := git(ctx, root, "", "rev-parse", "--verify", "HEAD")
 	if err != nil {
@@ -55,12 +57,13 @@ func cleanBase(ctx context.Context, root, base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	changes, err := git(ctx, root, "", "status", "--porcelain", "--untracked-files=all")
+	// A recovery inspection must not refresh either the original or merged index.
+	changes, err := git(ctx, root, "", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(prefix) != "" || changes != "" || base != "" && head != base {
-		return "", errors.New("커밋한 Git 루트와 깨끗한 작업 폴더가 필요합니다. 현재 변경을 먼저 보존하세요.")
+		return "", errBaseChanged
 	}
 	return head, nil
 }
@@ -92,12 +95,19 @@ func (r *Run) patch(ctx context.Context, name string) (string, error) {
 	if strings.TrimSpace(head) != r.state.Base {
 		return "", errors.New("HEAD 변경 감지")
 	}
-	prefix := ":(exclude).ollacode-" + filepath.Base(r.dir)
-	paths := []string{"--", ".", prefix + ".inbox*", prefix + ".outbox*"}
-	if _, err := git(ctx, dir, "", append([]string{"add", "-A"}, paths...)...); err != nil {
+	if _, err := git(ctx, dir, "", append([]string{"add", "-A"}, r.patchPaths()...)...); err != nil {
 		return "", err
 	}
-	diff, err := git(ctx, dir, "", append([]string{"diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", r.state.Base}, paths...)...)
+	return r.staged(ctx, name)
+}
+
+func (r *Run) patchPaths() []string {
+	prefix := ":(exclude).ollacode-" + filepath.Base(r.dir)
+	return []string{"--", ".", prefix + ".inbox*", prefix + ".outbox*"}
+}
+
+func (r *Run) staged(ctx context.Context, name string) (string, error) {
+	diff, err := git(ctx, r.path(name), "", append([]string{"diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", r.state.Base}, r.patchPaths()...)...)
 	if err != nil {
 		return "", err
 	}

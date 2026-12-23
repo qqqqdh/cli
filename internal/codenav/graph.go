@@ -55,7 +55,7 @@ func directFunction(expr ast.Expr) *ast.Ident {
 	return nil
 }
 
-func (g *sourceGraph) addFile(name, source string) {
+func (g *sourceGraph) addFile(name, source string, collectCalls bool) {
 	loc := token.NewFileSet()
 	f, err := parser.ParseFile(loc, name, source, 0)
 	if err != nil {
@@ -87,7 +87,7 @@ func (g *sourceGraph) addFile(name, source string) {
 			g.symbols = append(g.symbols, graphSymbol{
 				node.Name.Name, "function", name, pkg, loc.PositionFor(node.Name.Pos(), false).Line, node.Recv == nil,
 			})
-			if node.Body == nil {
+			if !collectCalls || node.Body == nil {
 				continue
 			}
 			previous := map[graphCall]bool{}
@@ -107,7 +107,7 @@ func (g *sourceGraph) addFile(name, source string) {
 	}
 }
 
-func (s *server) indexGo() (sourceGraph, error) {
+func (s *server) indexGo(collectCalls bool) (sourceGraph, error) {
 	var g sourceGraph
 	err := fs.WalkDir(s.root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -132,10 +132,10 @@ func (s *server) indexGo() (sourceGraph, error) {
 			g.partial++
 			return nil
 		}
-		g.addFile(name, input)
+		g.addFile(name, input, collectCalls)
 		return nil
 	})
-	if err != nil {
+	if err != nil || !collectCalls {
 		return g, err
 	}
 	// A call must resolve to exactly one declared package-level function.
@@ -257,7 +257,7 @@ func (s *server) graphTool(name string, a args) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	g, err := s.indexGo()
+	g, err := s.indexGo(name != "graph_ask")
 	if err != nil {
 		return "", err
 	}

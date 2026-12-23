@@ -447,12 +447,17 @@ func TestProfileLoadEdgesMatch(t *testing.T) {
 		`{"models":`,
 	}
 	cfg := `{"providerModels":{"claude":"old","other":"keep"},"providerEfforts":{"codex":"high"},"teamRoles":{"claude":"검토"},"modelWindows":{"old":4096}}`
+	// The first three load; the rest are rejected.
+	const loads = 3
 	loaded := 0
-	for _, text := range texts {
+	for i, text := range texts {
 		want := b.js(op{"loadText", text, object(t, cfg), 7})[0]
 		must(t, os.WriteFile(file, []byte(text), 0o600))
 		got := object(t, cfg)
 		shown, budget, err := b.home.LoadProfile(b.cwd, got, 7)
+		if ok := want.Get("ok").Truthy(); ok != (i < loads) {
+			t.Errorf("%s: JS ok=%v, want %v", text, ok, i < loads)
+		}
 		if (err == nil) != want.Get("ok").Truthy() || budget != jsBudget(want) {
 			t.Errorf("%s: GO %v %d, JS %s", text, err, budget, want.Bytes())
 			continue
@@ -464,6 +469,9 @@ func TestProfileLoadEdgesMatch(t *testing.T) {
 		if err == nil && shown != want.Get("text").Text() {
 			t.Errorf("%s: shown\n GO %s\n JS %s", text, shown, want.Get("text").Text())
 		}
+	}
+	if loaded != loads {
+		t.Errorf("loaded %d profiles, want %d", loaded, loads)
 	}
 }
 

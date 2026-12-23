@@ -62,15 +62,24 @@ func (s *Server) serverConfig(name string) (cfg *jscompat.Value, dir string) {
 }
 
 // callMCP calls the server that had the definition cfg when the plan was made. Approval
-// was given for that one, not for whatever has its name later.
-func (s *Server) callMCP(ctx context.Context, c mcpCall, cfg, args *jscompat.Value) (tools.Output, error) {
+// was given for that one, not for whatever has its name later. edited is called when the
+// built-in duo server starts to edit files.
+func (s *Server) callMCP(ctx context.Context, c mcpCall, cfg, args *jscompat.Value, edited func()) (tools.Output, error) {
 	if cfg == nil {
 		return tools.Output{}, unknownServer(c.Server)
+	}
+	var progress func(mcp.Progress)
+	if cfg.Get("builtin").Text() == "duo" {
+		progress = func(p mcp.Progress) {
+			if mcp.Editing(c.Tool, int(p.Progress)) {
+				edited()
+			}
+		}
 	}
 	var r mcp.Result
 	err := mcp.ErrReplaced // also after mcp.close
 	if m := s.manager(); m != nil {
-		r, err = m.CallOnly(ctx, c.Server, cfg, c.Tool, args, nil)
+		r, err = m.CallOnly(ctx, c.Server, cfg, c.Tool, args, progress)
 	}
 	if errors.Is(err, mcp.ErrReplaced) {
 		err = &rpcError{Code: codePlan, Message: fmt.Sprintf("MCP 서버 '%s'의 설정이 바뀌어 호출하지 않았습니다. 다시 요청하세요.", c.Server)}

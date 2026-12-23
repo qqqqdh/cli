@@ -8,21 +8,26 @@ import (
 	"os"
 
 	"github.com/qqqqdh/ollacode/internal/codenav"
+	"github.com/qqqqdh/ollacode/internal/config"
 	"github.com/qqqqdh/ollacode/internal/core"
+	"github.com/qqqqdh/ollacode/internal/mcp"
 )
 
 var version = "dev" // set by scripts/build-core.mjs
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "code-nav" { // the built-in MCP server for code search
-		nav := flag.NewFlagSet("code-nav", flag.ExitOnError)
-		root := nav.String("root", ".", "작업 폴더")
-		_ = nav.Parse(os.Args[2:])
-		if err := codenav.Serve(os.Stdin, os.Stdout, *root); err != nil {
-			fmt.Fprintln(os.Stderr, "code-nav:", err)
-			os.Exit(1)
+	if len(os.Args) > 1 { // the built-in MCP servers
+		name := os.Args[1]
+		if serve := map[string]func(root string) error{"code-nav": serveCodeNav, "duo-mcp": serveDuo}[name]; serve != nil {
+			options := flag.NewFlagSet(name, flag.ExitOnError)
+			root := options.String("root", ".", "작업 폴더")
+			_ = options.Parse(os.Args[2:])
+			if err := serve(*root); err != nil {
+				fmt.Fprintln(os.Stderr, name+":", err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
 	}
 	show := flag.Bool("version", false, "버전 출력")
 	test := flag.Bool("test-tools", false, "시험용 승인 도구 사용")
@@ -36,4 +41,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "ollacode-core:", err)
 		os.Exit(1)
 	}
+}
+
+func serveCodeNav(root string) error { return codenav.Serve(os.Stdin, os.Stdout, root) }
+
+func serveDuo(root string) error {
+	home, err := config.UserHome()
+	if err != nil {
+		return err
+	}
+	return mcp.ServeDuo(context.Background(), home, root, os.Stdin, os.Stdout)
 }

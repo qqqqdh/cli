@@ -22,6 +22,15 @@ import (
 // DuoVersion makes stored tool lists stale when the tools of the duo server change.
 const DuoVersion = "1.1.0"
 
+// PartialEdits is added to the error of a sprint that ended while files were being edited.
+const PartialEdits = "\n작업 폴더에 부분 변경이 있을 수 있습니다. 다시 실행하기 전에 diff를 확인하세요."
+
+var errDuoTimeout = errors.New("Duo 전체 제한 시간이 지났습니다. duoStageTimeoutMs 설정을 확인하세요.")
+
+// Editing tells whether a call of a tool of the duo server that has finished this many
+// stages may have changed files: a sprint does so after its two stages of planning.
+func Editing(tool string, finished int) bool { return tool == "duo_sprint" && finished >= 2 }
+
 func duoTools() []*sdk.Tool {
 	pattern, _ := json.Marshal(duo.RolePattern)
 	role := func(name string) string {
@@ -136,9 +145,11 @@ func runDuo(ctx context.Context, home config.Home, root string, r *sdk.CallToolR
 			return "", err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, DuoTimeout(loaded.Config))
+	ctx, cancel := context.WithTimeoutCause(ctx, DuoTimeout(loaded.Config), errDuoTimeout)
 	defer cancel()
+	editing := false
 	progress := func(stage string, finished int) error {
+		editing = Editing(r.Params.Name, finished)
 		token := r.Params.GetProgressToken()
 		if token == nil {
 			return nil
@@ -157,14 +168,22 @@ func runDuo(ctx context.Context, home config.Home, root string, r *sdk.CallToolR
 			text, err = duo.Run(ctx, r.Params.Name, input, duo.Options{Dir: root, Config: loaded.Config, Run: duo.Participants(client, loaded.Config), Progress: progress})
 			return err
 		})
+	if err != nil && context.Cause(ctx) == errDuoTimeout {
+		err = errDuoTimeout
+		if editing {
+			err = errors.New(err.Error() + PartialEdits)
+		}
+	}
 	return text, err
 }
 
 // DuoTimeout covers the five stages of a sprint and a minute for the rest. It is also
 // Options.DuoTimeout of the client.
 func DuoTimeout(cfg *jscompat.Value) time.Duration {
-	return 5*duo.StageTimeout(cfg) + time.Minute
+	return 5*duo.StageTimeout(cfg) + duoSpare
 }
+
+var duoSpare = time.Minute // tests shorten the whole limit with it
 
 // ResolveBuiltins fills in how the servers marked "builtin" are started: this program
 // serves them itself. Load leaves the marker so that settings stay free of paths.

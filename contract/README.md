@@ -21,6 +21,7 @@
 `tool.plan`의 `mode`는 `ask`(기본)·`acceptEdits`·`auto`, `provider`는 정책을 찾는 이름(기본 `ollama`)입니다.
 도구는 `read_file`·`list_dir`·`glob`·`grep`·`write_file`·`edit_file`·`run_shell`·`mcp`와 `external`입니다.
 `mcp`는 코어가 MCP 서버의 도구를 부릅니다. 인자는 `server`·`tool`·`arguments`(객체)·`direct`(모델에 직접 노출된 이름으로 불렀는지)입니다. 권한 판정, 승인, 호출이 한 계획이고 서버의 `readOnlyHint`는 믿지 않습니다. 계획은 그때의 서버 정의에 묶입니다. 실행 전에 서버를 다시 등록하거나 삭제하거나 `mcp.close`를 부르면 호출하지 않고 `-32003`으로 끝나며, 기억한 승인은 정의와 기본 폴더(`mcp.register`의 `cwd`)가 같을 때만 적용합니다. 결과에 `isError`가 있습니다. `cancel`하면 서버에 `notifications/cancelled`를 보내고 `-32004`로 끝나며, 서버를 시작하던 중이면 시작은 계속됩니다.
+내장 Duo 서버의 `duo_sprint`가 편집 단계(진행 알림의 완료 단계 수가 2 이상)에 들어간 뒤 취소되면 `-32004`의 `data.text`에, 서버 연결이 끊기거나 시간이 초과되면 `-32000`의 메시지에 부분 변경이 있을 수 있으니 diff를 확인하라는 안내가 들어갑니다. 코어 자체가 끊긴 경우에는 이 안내가 없습니다.
 `external`은 아직 JS가 실행하는 도구(스킬, 이미지, MCP 검색)의 권한 판정용입니다. 인자는 `name`·`label`·`mcp`·`readOnly`·`edits`·`preview`·`arguments`이고, `tool.run`이 성공했을 때만 JS가 한 번 실행합니다.
 `run_shell` 결과에는 `isError`가 있습니다. 취소된 명령은 `-32004`의 `data.text`에 그때까지의 출력을 담습니다.
 쓰지 않은 계획은 5분, 열린 승인 질문은 12시간 뒤 만료됩니다.

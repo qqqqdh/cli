@@ -111,20 +111,19 @@ export function loadConfig(cwd, { initializeUser = true } = {}) {
   }
   config.ollamaHost = normalizeHost(config.ollamaHost);
   for (const srv of Object.values(config.mcpServers)) {
-    if (srv.builtin === 'duo') {
-      srv.command = process.execPath;
-      srv.args = [fileURLToPath(new URL('../bin/ollacode.js', import.meta.url)), 'duo-mcp', '--root', cwd];
-      continue;
+    // The Go core serves both.
+    const command = { duo: 'duo-mcp', 'code-nav': 'code-nav' }[srv.builtin];
+    if (!command) continue;
+    if (command === 'code-nav') {
+      srv.env = { ...srv.env, OLLACODE_NODE: process.execPath };
+      try{
+        import.meta.resolve('typescript');
+        srv.env.OLLACODE_JS_LSP=fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs'));
+      }catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
     }
-    if (srv.builtin !== 'code-nav') continue;
-    srv.env = { ...srv.env, OLLACODE_NODE: process.execPath };
-    try{
-      import.meta.resolve('typescript');
-      srv.env.OLLACODE_JS_LSP=fileURLToPath(import.meta.resolve('typescript-language-server/lib/cli.mjs'));
-    }catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
     srv.command = corePath();
     try { makeExecutable(srv.command); } catch { /* starting the server reports the reason */ }
-    srv.args = ['code-nav', '--root', cwd];
+    srv.args = [command, '--root', cwd];
   }
   return config;
 }

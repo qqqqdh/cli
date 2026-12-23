@@ -47,7 +47,8 @@ test('the core is made executable before code-nav starts, and a failure does not
   const chmod = t.mock.method(fs, 'chmodSync', (file, mode) => { changed.push([path.basename(file), mode]); });
   Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
   assert.match(loadConfig(os.tmpdir(), { initializeUser: false }).mcpServers['code-nav'].command, /ollacode-core-linux-/);
-  assert.deepEqual(changed, [[`ollacode-core-linux-${process.arch}`, 0o755]]);
+  const once = [`ollacode-core-linux-${process.arch}`, 0o755];
+  assert.deepEqual(changed, [once, once]); // for duo and code-nav
   chmod.mock.mockImplementation(() => { throw Error('EPERM'); });
   assert.ok(loadConfig(os.tmpdir(), { initializeUser: false }).mcpServers['code-nav'].command);
 });

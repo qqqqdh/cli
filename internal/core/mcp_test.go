@@ -33,7 +33,14 @@ func serveMCP(log string, silent bool) {
 		var m struct {
 			ID     json.RawMessage
 			Method string
-			Params struct{ Name, ProtocolVersion string }
+			Params struct {
+				Name, ProtocolVersion string
+				Arguments             struct {
+					Finished int
+					Then     string
+				}
+				Meta struct{ ProgressToken string } `json:"_meta"`
+			}
 		}
 		json.Unmarshal(in.Bytes(), &m)
 		result := ""
@@ -48,7 +55,13 @@ func serveMCP(log string, silent bool) {
 			result = `{"tools":[{"name":"t","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}`
 		case "tools/call":
 			note("call " + m.Params.Name)
-			if m.Params.Name != "hang" {
+			if a := m.Params.Arguments; a.Then != "" { // plays the duo server
+				fmt.Printf(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":%q,"progress":%d}}`+"\n", m.Params.Meta.ProgressToken, a.Finished)
+				if a.Then == "exit" {
+					time.Sleep(200 * time.Millisecond) // the client handles the notification first
+					return
+				}
+			} else if m.Params.Name != "hang" {
 				result = `{"content":[{"type":"text","text":"ok"}]}`
 			}
 		}
@@ -294,6 +307,43 @@ func TestMCPApprovalEndsWithTheFolder(t *testing.T) {
 			if s := logged(logA); strings.Count(s, "call") != 1 || strings.Count(s, "start") != 1 {
 				t.Fatal(s)
 			}
+		}
+	}
+}
+
+// Edits of a sprint outlive its report, so the caller hears about them when the sprint is
+// cancelled or its server is lost. Nothing is claimed when no file can have changed.
+func TestStoppedSprintTellsAboutItsEdits(t *testing.T) {
+	for _, c := range []struct {
+		builtin, tool string
+		finished      int
+		then          string
+		note          bool
+	}{
+		{"duo", "duo_sprint", 2, "wait", true}, {"duo", "duo_sprint", 4, "wait", true}, {"duo", "duo_sprint", 1, "wait", false},
+		{"duo", "duo_plan", 2, "wait", false}, {"", "duo_sprint", 2, "wait", false},
+		{"duo", "duo_sprint", 2, "exit", true}, {"duo", "duo_sprint", 1, "exit", false}, {"", "duo_sprint", 2, "exit", false},
+	} {
+		b := open(t)
+		log := filepath.Join(b.home, "server.log")
+		cfg := map[string]any{"command": os.Args[0], "args": []string{"mcp-server", log}}
+		if c.builtin != "" {
+			cfg["builtin"] = c.builtin
+		}
+		b.send(map[string]any{"id": "reg", "method": "mcp.register", "params": map[string]any{"cwd": b.cwd, "duoTimeoutMs": 60000, "servers": map[string]any{"s": cfg}}})
+		b.answer("reg")
+		b.start("s", b.plan("s", "mcp", map[string]any{"server": "s", "tool": c.tool, "arguments": map[string]any{"finished": c.finished, "then": c.then}}, "auto"))
+		code := codeTool
+		if c.then == "wait" {
+			code = codeCancelled
+			waitFor(t, "호출이 전달되지 않음", func() bool { return strings.Contains(logged(log), "call") })
+			time.Sleep(200 * time.Millisecond) // for the notification
+			b.send(map[string]any{"id": "c", "method": "cancel", "params": map[string]any{"runId": "r"}})
+		}
+		m := b.answer("run")
+		text, _ := json.Marshal(m["error"])
+		if !failed(m, code) || strings.Contains(string(text), "diff를 확인하세요") != c.note || !c.note && strings.Contains(string(text), `"data"`) {
+			t.Error(c, string(text))
 		}
 	}
 }

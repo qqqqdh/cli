@@ -17,7 +17,7 @@ import (
 )
 
 // models plays Ollama for both servers. A model called slow answers after the request
-// has been given up.
+// has been given up, one called later does so from its second request on.
 func models(t *testing.T) (address string, requests func() []string) {
 	var mu sync.Mutex
 	var seen []string
@@ -26,8 +26,9 @@ func models(t *testing.T) (address string, requests func() []string) {
 		json.NewDecoder(r.Body).Decode(&q)
 		mu.Lock()
 		seen = append(seen, q.Model)
+		again := strings.Count(strings.Join(seen, " "), "later") > 1
 		mu.Unlock()
-		if strings.HasPrefix(q.Model, "slow") {
+		if strings.HasPrefix(q.Model, "slow") || q.Model == "later" && again {
 			<-r.Context().Done()
 			return
 		}
@@ -46,10 +47,7 @@ func models(t *testing.T) (address string, requests func() []string) {
 // duoPair registers the server of 2.0.22 and the Go one with the same home and folder.
 func duoPair(t *testing.T, env map[string]string) (m *Manager, home string, asked func() []string) {
 	t.Helper()
-	script, _ := filepath.Abs("../../bin/ollacode.js")
-	if _, err := os.Stat(script); err != nil {
-		t.Skip("기준 JS가 없습니다")
-	}
+	script, _ := filepath.Abs("testdata/duo-mcp-2.0.22.mjs")
 	home, cwd := t.TempDir(), t.TempDir()
 	address, asked := models(t)
 	os.MkdirAll(filepath.Join(home, ".ollacode"), 0o700)
@@ -65,7 +63,7 @@ func duoPair(t *testing.T, env map[string]string) (m *Manager, home string, aske
 		t.Fatal(err)
 	}
 	servers.Get("js").Set("command", "node")
-	servers.Get("js").Set("args", []string{script, "duo-mcp", "--root", cwd})
+	servers.Get("js").Set("args", []string{script, cwd})
 	m = manager(t, Options{})
 	for _, name := range servers.Keys() {
 		servers.Get(name).Set("env", all)
@@ -170,5 +168,24 @@ func TestDuoStopsWithItsCaller(t *testing.T) {
 	m.Close()
 	if err := <-done; err == nil || time.Since(from) > 1900*time.Millisecond { // later means it had to be killed
 		t.Fatal(err, time.Since(from))
+	}
+}
+
+// The limit of a whole run is told in Korean, with the warning only when files may have changed.
+func TestDuoTimeLimit(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		tool, architect string
+		note            bool
+	}{{"duo_plan", "slow", false}, {"duo_sprint", "slow", false}, {"duo_sprint", "later", true}} {
+		m, _, asked := duoPair(t, map[string]string{"DUO_TEST_SPARE": "-1495s"}) // five stages of 5 minutes, less this
+		r, err := m.Call(short(t), "go", c.tool, parse(t, `{"goal":"x","architect":"ollama/`+c.architect+`","reviewer":"ollama/two"}`), nil)
+		want := "ERROR: " + errDuoTimeout.Error()
+		if c.note {
+			want += PartialEdits
+		}
+		if err != nil || !r.IsError || r.Text != want {
+			t.Errorf("%v %v %v %v", c, r, err, asked())
+		}
 	}
 }

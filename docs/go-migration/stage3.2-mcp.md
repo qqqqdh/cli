@@ -1,7 +1,7 @@
 # 3.2단계 일부 · MCP 클라이언트, 내장 Duo 서버, 코드 탐색
 
 - 날짜: 2026-12-22 · Windows 11 x64, Go 1.26.0, Node 24.19.0
-- 상태: **3.2단계 완료가 아닙니다.** 스트리밍은 `e969a32`, 코드 탐색은 `31e28c8`로 커밋했습니다. 이 커밋에서 빌드한 코어는 QA가 검사한 것과 같습니다. MCP는 `internal/duo`(`529f2df`) 다음 커밋입니다. QA 1차 검사에서 코드 탐색은 통과, MCP 클라이언트는 결함 4건으로 보류였습니다. 고친 뒤 **재검사를 통과했습니다(Windows, 코어 154bfac212740f71).** macOS·Linux 실행과 실제 CLI·모델은 하지 않았습니다. 제품에는 코드 탐색과 MCP 클라이언트를 연결했습니다(아래 "제품 연결", QA 전). 내장 Duo 서버(`duo-mcp`)는 아직 JS를 씁니다.
+- 상태: **3.2단계 완료가 아닙니다.** 스트리밍은 `e969a32`, 코드 탐색은 `31e28c8`로 커밋했습니다. 이 커밋에서 빌드한 코어는 QA가 검사한 것과 같습니다. MCP는 `internal/duo`(`529f2df`) 다음 커밋입니다. QA 1차 검사에서 코드 탐색은 통과, MCP 클라이언트는 결함 4건으로 보류였습니다. 고친 뒤 **재검사를 통과했습니다(Windows, 코어 154bfac212740f71).** macOS·Linux 실행과 실제 CLI·모델은 하지 않았습니다. 제품에는 코드 탐색과 MCP 클라이언트를 연결했습니다(아래 "제품 연결", QA 전). 내장 Duo 서버(`duo-mcp`)도 코어가 실행합니다. `/duo` 명령은 아직 JS를 씁니다.
 - 새 의존성: `modelcontextprotocol/go-sdk` v1.9.1, `BurntSushi/toml` v1.6.0(Codex 설정 읽기)
 
 ## 구현
@@ -33,6 +33,15 @@ defer m.Close()
 - 코어가 끊기면 진행 중인 호출은 한 번 실패하고 반복하지 않습니다. 다음 호출이 코어와 서버를 다시 시작합니다.
 - 비교 기준인 2.0.22의 JS 클라이언트는 `internal/mcp/testdata/mcp-2.0.22.mjs`에 보존했습니다.
 - 검사: `test/mcp.test.js`, `internal/core/mcp_test.go`, `contract/examples.json`
+
+### 내장 Duo 서버
+
+- 기본 설정의 `duo`와 `ollacode duo-mcp`가 모두 `ollacode-core duo-mcp --root <폴더>`를 실행합니다. 외부 MCP 클라이언트의 설정은 바꾸지 않아도 됩니다.
+- `duo_sprint`가 편집 단계에 들어간 뒤 취소, 연결 끊김, 시간 초과로 끝나면 부분 변경과 diff 확인을 안내합니다. 2.0.22에는 이 안내가 없었습니다. 단계는 서버의 진행 알림으로 압니다. 코어 자체가 죽으면 안내하지 못합니다.
+- 전체 제한 시간 초과를 한국어로 알립니다.
+- Windows에서 npm으로 설치한 CLI는 PATH의 `node.exe`로 실행합니다. 2.0.22는 Ollacode를 실행한 Node를 썼으므로, PATH에 Node가 없으면 오류로 끝납니다.
+- 비교 기준인 2.0.22의 JS 서버는 `internal/mcp/testdata/duo-mcp-2.0.22.mjs`에 보존했습니다. 단계 진행은 제품의 `src/duo.js`(`/duo` 명령)를 그대로 부릅니다.
+- 검사: `test/duo-mcp.test.js`, `TestStoppedSprintTellsAboutItsEdits`, `TestDuoTimeLimit`, `TestDuoServersMatch`
 
 ## 개발 검사 (Windows)
 
@@ -83,7 +92,7 @@ JS 전체 162건 중 `roadmap`의 "1.4 detached worker…"가 Go 검사와 함�
 
 - [ ] 쓰지 않게 된 `src/code-nav/`와 `bin/code-nav-win32-x64.exe` 삭제(사용자 확인 후)
 - [x] MCP 클라이언트의 제품 연결(QA 전)
-- [ ] `duo-mcp` 하위 명령
-- [ ] 기존 Duo 테스트를 Go 경로로 실행, QA 검사
+- [x] `duo-mcp` 하위 명령과 제품 연결(QA 전)
+- [ ] `/duo` 명령을 Go로 연결
 - [ ] 실제 세 CLI로 `/duo plan` 실행(계정 사용량, 사용자 승인 필요)
 - [ ] macOS·Linux 실행

@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if len(os.Args) > 3 && os.Args[1] == "duo-mcp" {
+		if d, err := time.ParseDuration(os.Getenv("DUO_TEST_SPARE")); err == nil {
+			duoSpare = d
+		}
 		home, err := config.UserHome()
 		if err == nil {
 			err = ServeDuo(context.Background(), home, os.Args[3], os.Stdin, os.Stdout)

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/qqqqdh/ollacode/internal/config"
@@ -72,6 +73,7 @@ type plan struct {
 	edits            bool
 	writes           bool         // the core itself changes a file
 	mcp              bool         // the result tells whether the tool failed
+	duoEdits         atomic.Bool  // the built-in duo server has started to edit files
 	recheck          func() error // rules that may have changed since the plan was made
 	do               func(context.Context) (tools.Output, error)
 	expires          time.Time
@@ -414,7 +416,9 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 		if p.Tool == "external" {
 			pl.do = func(context.Context) (tools.Output, error) { return tools.Output{}, nil }
 		} else if pl.mcp {
-			pl.do = func(ctx context.Context) (tools.Output, error) { return s.callMCP(ctx, call, callCfg, callArgs) }
+			pl.do = func(ctx context.Context) (tools.Output, error) {
+				return s.callMCP(ctx, call, callCfg, callArgs, func() { pl.duoEdits.Store(true) })
+			}
 		} else {
 			ready, err := tools.Prepare(p.Tool, p.Cwd, p.Args, p.Fast)
 			var ae *tools.ArgError
@@ -499,6 +503,12 @@ func (s *Server) begin(raw json.RawMessage) (func() (any, error), error) {
 		s.mu.Unlock()
 		if errors.Is(err, context.Canceled) && out.Shell { // what the command printed before it was stopped
 			return nil, &rpcError{Code: codeCancelled, Message: "취소됨", Data: map[string]any{"text": out.Text}}
+		}
+		if err != nil && pl.duoEdits.Load() { // the report of the sprint is lost, its edits are not
+			if errors.Is(err, context.Canceled) {
+				return nil, &rpcError{Code: codeCancelled, Message: "취소됨", Data: map[string]any{"text": "ERROR: Duo 작업을 취소했습니다." + mcp.PartialEdits}}
+			}
+			err = fmt.Errorf("%w%s", err, mcp.PartialEdits)
 		}
 		if err != nil {
 			return nil, err

@@ -1,31 +1,8 @@
-import {budget,track} from './usage.js';
-import fs from 'node:fs';
-import path from 'node:path';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from './providers.js';
 import { runLocalStage } from './duoLocal.js';
-import { assignedFiles, duoVersion, ownsPath, parseRole, rolePattern } from './duoRoles.js';
-import { duoStageTimeout, loadConfig } from './config.js';
+import { assignedFiles, ownsPath, parseRole } from './duoRoles.js';
+import { duoStageTimeout } from './config.js';
 import { workspaceSnapshot, changedFiles } from './duoWorkspace.js';
-
-const roleSchema = { type: 'string', pattern: rolePattern, maxLength: 200,
-  description: 'codex, claude, antigravity, provider/model, or ollama/model:tag' };
-const inputSchema = {
-  type: 'object', additionalProperties: false, required: ['goal'],
-  properties: {
-    goal: { type: 'string', minLength: 1, maxLength: 24000, description: 'Requested project change and constraints' },
-    architect: { ...roleSchema, default: 'antigravity' },
-    reviewer: { ...roleSchema, default: 'codex' },
-  },
-};
-const tools = [
-  { name: 'duo_plan', description: 'Two participants (Ollama or cloud CLI) design and review a division of work with files and checks.',
-    inputSchema, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
-  { name: 'duo_sprint', description: 'Run a two-provider coding sprint in the configured workspace: design, peer review, assigned edits and tests. Modifies real files.',
-    inputSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
-];
 
 function runParticipant(provider, options) {
   return provider === 'ollama' ? runLocalStage(options) : runCli(provider, options);
@@ -33,7 +10,7 @@ function runParticipant(provider, options) {
 
 export async function runDuo(name, input, { cwd, signal, config, run = runParticipant, progress = async () => {} }) {
   if (process.env.OLLACODE_DUO_CHILD==='1') throw Error('Duo 중첩 실행은 지원하지 않습니다.');
-  if (!tools.some((t) => t.name === name)) throw new Error('알 수 없는 Duo 도구: ' + name);
+  if (name !== 'duo_plan' && name !== 'duo_sprint') throw new Error('알 수 없는 Duo 도구: ' + name);
   const { goal, architect = 'antigravity', reviewer = 'codex', ...extra } = input ?? {};
   if (Object.keys(extra).length) throw new Error('지원하지 않는 Duo 인수: ' + Object.keys(extra).join(', '));
   if (typeof goal !== 'string' || !goal.trim() || goal.length > 24000) {
@@ -115,35 +92,4 @@ export async function runDuo(name, input, { cwd, signal, config, run = runPartic
     }
   }
   return results.map((r) => '## ' + r.label + ' · ' + r.provider + '\n\n' + r.text).join('\n\n');
-}
-
-export async function serveDuo(root) {
-  const cwd = fs.realpathSync(path.resolve(root));
-  if (!fs.statSync(cwd).isDirectory()) throw new Error('Duo 작업 폴더를 확인하세요: ' + cwd);
-  const server = new Server({ name: 'ollacode-duo', version: duoVersion }, { capabilities: { tools: {} } });
-  const closed = new AbortController();
-  const nested = process.env.OLLACODE_DUO_CHILD === '1';
-  let busy = false;
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: nested ? [] : tools }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }, ctx) => {
-    if (busy || nested) return { isError: true, content: [{ type: 'text', text: nested ? 'Duo 중첩 실행은 지원하지 않습니다.' : '이 서버에서 Duo 작업을 진행 중입니다.' }] };
-    busy = true;
-    try {
-      const config = loadConfig(cwd, { initializeUser: false });
-      const deadline = 5 * duoStageTimeout(config.duoStageTimeoutMs) + 60_000;
-      const signal = AbortSignal.any([closed.signal, ctx.signal, AbortSignal.timeout(deadline)]);
-      const token = params._meta?.progressToken;
-      const progress = async (message, progress) => {
-        if (token !== undefined) await ctx.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress, ...(params.name === 'duo_plan' ? { total: 2 } : {}), message } });
-      };
-      budget(config.taskTokenBudget??0);
-      const text = await track(cwd,'mcp '+params.name,()=>runDuo(params.name, params.arguments, { cwd, signal, config, progress }));
-      return { content: [{ type: 'text', text }] };
-    } catch (err) {
-      return { isError: true, content: [{ type: 'text', text: err.message }] };
-    } finally { busy = false; }
-  });
-  server.onclose = () => closed.abort();
-  process.stdin.once('end', () => closed.abort());
-  await server.connect(new StdioServerTransport());
 }

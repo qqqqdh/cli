@@ -14,6 +14,7 @@ export function makeExecutable(file){
   if(process.platform!=='win32')try{fs.accessSync(file,fs.constants.X_OK);}catch{fs.chmodSync(file,0o755);}
 }
 const fail=(message,code)=>Object.assign(Error(message),code?{code}:{});
+const missing=file=>fail('Go 코어 누락 · '+file+' · 패키지를 다시 설치하거나 npm run build:core 를 실행하세요.','CORE_MISSING');
 
 export class Core{
   constructor({file=corePath(),args=[],version=VERSION,confirm,onEvent}={}){
@@ -29,7 +30,7 @@ export class Core{
     return this.ready??=this.open().catch(e=>{this.close();throw e;});
   }
   async open(){
-    if(!fs.existsSync(this.file))throw fail('Go 코어 누락 · '+this.file+' · 패키지를 다시 설치하거나 npm run build:core 를 실행하세요.','CORE_MISSING');
+    if(!fs.existsSync(this.file))throw missing(this.file);
     makeExecutable(this.file);
     // run_shell inherits this environment, as it did when Node started the shell.
     const child=this.child=spawn(this.file,this.args,{cwd:path.dirname(this.file),windowsHide:true,stdio:['pipe','pipe','pipe']});
@@ -146,6 +147,19 @@ export class Core{
     if(plan.decision==='deny')throw fail(plan.reason,plan.code);
     return (await this.finish(plan,{signal,timeout})).text;
   }
+}
+/** Runs a server of the core on this terminal's or client's stdio, until its input ends. */
+export async function serve(...args){
+  const file=corePath();
+  if(!fs.existsSync(file))throw missing(file);
+  makeExecutable(file);
+  const child=spawn(file,args,{windowsHide:true,stdio:'inherit'});
+  // A client may end this process instead of closing its input; the server must not stay.
+  const signals=['SIGINT','SIGTERM','SIGHUP'],end=s=>child.kill(s);
+  for(const s of signals)process.on(s,end);
+  try{
+    return await new Promise((resolve,reject)=>child.once('error',reject).once('close',code=>resolve(code??1)));
+  }finally{for(const s of signals)process.off(s,end);}
 }
 let shared;
 export const core=()=>shared??=new Core();

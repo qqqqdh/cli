@@ -54,8 +54,9 @@ export async function main(argv) {
   if (argv[0]==='collab') return println(collaboration);
   if (argv[0] === 'duo-mcp') {
     const { values } = parseArgs({ args: argv.slice(1), options: { root: { type: 'string' } } });
-    const { serveDuo } = await import('./duo.js');
-    return serveDuo(values.root ?? cwd);
+    const { serve } = await import('./core.js');
+    process.exitCode = await serve('duo-mcp', '--root', path.resolve(values.root ?? cwd));
+    return;
   }
   if (argv.length===1 && argv[0]==='doctor') return println(await doctor(cwd));
   if (argv[0] === 'checkpoint') return println(checkpoint(cwd,argv.slice(1).join(' ')||'list'));

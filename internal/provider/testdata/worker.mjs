@@ -14,8 +14,12 @@ const hung=on=>{
   const timer=setInterval(()=>{if(fs.existsSync(file)){clearInterval(timer);fs.unlinkSync(file);setTimeout(()=>c.abort(),200);}},10);
   return c.signal;
 };
+// Node changed its pattern between 24.19 and 24.21, and Go follows the new one. Compare with
+// Node itself where it has that pattern, and with a copy of it on older versions.
+const ansi=/(?:\u001B\][\s\S]*?(?:\u0007|\u001B\u005C|\u009C))|[\u001B\u009B][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]/g;
+const strip=stripVTControlCharacters('\u001B] \u0007')===''?stripVTControlCharacters:s=>s.replace(ansi,'');
 const api={
-  strip:list=>list.map(stripVTControlCharacters),
+  strip:list=>list.map(s=>strip(s)),
   invocation:list=>Promise.all(list.map(([p,access,model,effort,prompt,ms])=>attempt(()=>{
     const {args,input}=P.invocation(p,{model,effort,access,prompt,timeoutMs:ms});return {args,input};}))),
   container:async list=>{const out=[];for(const [vars,p,access,cwd] of list){env(vars);out.push(await attempt(()=>P.executable(p,access,cwd)));}

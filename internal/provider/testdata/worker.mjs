@@ -11,7 +11,15 @@ const env=(o={})=>{for(const [k,v] of Object.entries(o))if(v==null)delete proces
 const hung=on=>{
   if(!on)return;
   const c=new AbortController(),file=process.env.FAKE_LOG+'.hang';
-  const timer=setInterval(()=>{if(fs.existsSync(file)){clearInterval(timer);fs.unlinkSync(file);setTimeout(()=>c.abort(),200);}},10);
+  let busy=0;
+  const timer=setInterval(()=>{
+    try{fs.unlinkSync(file);}catch(e){
+      // Windows refuses while the program still has the new file open. A lasting lock is an error.
+      if(e.code==='ENOENT'||['EBUSY','EPERM','EACCES'].includes(e.code)&&++busy<500)return;
+      throw e;
+    }
+    clearInterval(timer);setTimeout(()=>c.abort(),200);
+  },10);
   return c.signal;
 };
 // Node changed its pattern between 24.19 and 24.21, and Go follows the new one. Compare with

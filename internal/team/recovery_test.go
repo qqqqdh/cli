@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/qqqqdh/ollacode/internal/config"
@@ -109,6 +110,37 @@ func TestInspectRecovery(t *testing.T) {
 		t.Fatal("invalid ID accepted")
 	}
 	checkSnapshot(t, before, recoverySnapshot(t, root, string(opt.Home)))
+	t.Run("inbox", func(t *testing.T) {
+		dest := filepath.Join("codex", ".ollacode-"+id+".inbox")
+		full := strings.Repeat("x", inboxLimit)
+		put(t, r.Dir(), dest, full)
+		t.Cleanup(func() {
+			if err := os.Remove(r.path(dest)); err != nil {
+				t.Error(err)
+			}
+		})
+		checkRecovery(t, root, id, opt.Home, RecoveryPreview{Ready: true, Workers: []WorkerRecovery{
+			{"claude", RecoveryRetry}, {"codex", RecoveryRetry}, {"antigravity", RecoveryRetry},
+		}})
+
+		retry := opt
+		retry.Confirm = func(string, string) bool {
+			t.Error("asked for confirmation with an unsafe inbox")
+			return false
+		}
+		retry.Launch = func(context.Context, string, provider.Request) (provider.Result, error) {
+			t.Error("launched with an unsafe inbox")
+			return provider.Result{}, errors.New("unexpected launch")
+		}
+		// The inbox can change after the preview and before Resume.
+		put(t, r.Dir(), dest, full+"x")
+		before := recoverySnapshot(t, root, string(opt.Home))
+		if got, err := Resume(ctx, root, id, retry); err == nil || got != nil {
+			t.Errorf("oversized inbox accepted: run=%t err=%v", got != nil, err)
+		}
+		checkSnapshot(t, before, recoverySnapshot(t, root, string(opt.Home)))
+		checkBlocked(t, root, id, opt.Home, "codex 수신함 크기 초과 또는 확인 실패")
+	})
 	for _, tc := range []struct{ path, reason string }{
 		{"codex.patch", "codex.patch 잔존 또는 확인 실패"},
 		{filepath.Join("merged", "extra"), "merged 작업 폴더 또는 HEAD 불일치"},

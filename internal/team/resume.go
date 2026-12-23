@@ -152,7 +152,14 @@ func (r *Run) restore(ctx context.Context, dir *os.Root) error {
 		if err != nil {
 			return blocked(treeReason, err)
 		}
+		// Validate existing inboxes before Retry can launch any workers.
+		if name != "merged" {
+			_, err = readMail(tree, ".ollacode-"+filepath.Base(r.dir)+".inbox")
+		}
 		tree.Close()
+		if err != nil {
+			return blocked(name+" 수신함 크기 초과 또는 확인 실패", err)
+		}
 		meta, err := git(ctx, r.path(name), "", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "HEAD")
 		if err != nil {
 			return blocked(treeReason, err)

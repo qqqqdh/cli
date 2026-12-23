@@ -353,6 +353,7 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 		}
 		var call mcpCall
 		var callArgs, callCfg *jscompat.Value
+		var callDir string
 		if p.Tool == "mcp" {
 			var err error
 			if call, callArgs, err = parseCall(p.Args); err != nil {
@@ -361,12 +362,14 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 			req, pl.label = call.request()
 			known, pl.mcp, pl.preview = true, true, string(call.Arguments)
 			// Labels can be ambiguous (a__b + c, a + b__c), so the key has both names. It
-			// also has the definition: "always" does not cover another server of that name.
-			callCfg = s.serverConfig(call.Server)
+			// also has the definition and the default folder: "always" does not cover another
+			// server of that name, nor the same command run somewhere else.
+			callCfg, callDir = s.serverConfig(call.Server)
 			args, _ = json.Marshal(struct {
 				mcpCall
 				Config json.RawMessage `json:"config"`
-			}{call, callCfg.Bytes()})
+				Dir    string          `json:"dir"`
+			}{call, callCfg.Bytes(), callDir})
 		}
 		if !known {
 			return deny("policy", errors.New("코어가 지원하지 않는 도구 "+p.Tool)), nil

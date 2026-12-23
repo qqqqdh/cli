@@ -410,6 +410,9 @@ func (m *Manager) filter(keep func(*entry) bool) (out []Server) {
 
 func (m *Manager) Servers() []Server { return m.filter(func(*entry) bool { return true }) }
 
+// Dir is the folder where servers run that do not set cwd.
+func (m *Manager) Dir() string { return m.opt.Dir }
+
 func (m *Manager) Server(name string) (Server, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

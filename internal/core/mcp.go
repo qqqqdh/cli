@@ -51,23 +51,27 @@ func (s *Server) manager() *mcp.Manager {
 	return s.mcp
 }
 
-// serverConfig is the definition of a server now, or nil if there is none.
-func (s *Server) serverConfig(name string) *jscompat.Value {
+// serverConfig is the definition of a server now, or nil if there is none, and the folder
+// where servers run by default. mcp.close and a new mcp.register can change that folder.
+func (s *Server) serverConfig(name string) (cfg *jscompat.Value, dir string) {
 	if m := s.manager(); m != nil {
 		v, _ := m.Server(name)
-		return v.Config
+		return v.Config, m.Dir()
 	}
-	return nil
+	return nil, ""
 }
 
 // callMCP calls the server that had the definition cfg when the plan was made. Approval
 // was given for that one, not for whatever has its name later.
 func (s *Server) callMCP(ctx context.Context, c mcpCall, cfg, args *jscompat.Value) (tools.Output, error) {
-	m := s.manager()
-	if m == nil || cfg == nil {
+	if cfg == nil {
 		return tools.Output{}, unknownServer(c.Server)
 	}
-	r, err := m.CallOnly(ctx, c.Server, cfg, c.Tool, args, nil)
+	var r mcp.Result
+	err := mcp.ErrReplaced // also after mcp.close
+	if m := s.manager(); m != nil {
+		r, err = m.CallOnly(ctx, c.Server, cfg, c.Tool, args, nil)
+	}
 	if errors.Is(err, mcp.ErrReplaced) {
 		err = &rpcError{Code: codePlan, Message: fmt.Sprintf("MCP 서버 '%s'의 설정이 바뀌어 호출하지 않았습니다. 다시 요청하세요.", c.Server)}
 	}

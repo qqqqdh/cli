@@ -232,3 +232,68 @@ func TestMCPApprovalEndsWithTheDefinition(t *testing.T) {
 		}
 	}
 }
+
+// The same definition in another default folder is another server: a relative command,
+// argument or cwd means something else there.
+func TestMCPApprovalEndsWithTheFolder(t *testing.T) {
+	for _, direct := range []bool{true, false} {
+		for _, own := range []string{"", "sub"} { // cwd of the server itself
+			b := open(t)
+			c := call("t")
+			c["direct"] = direct
+			register := func(dir string) (log string) {
+				cfg := map[string]any{"command": os.Args[0], "args": []string{"mcp-server", "server.log"}}
+				if own != "" {
+					cfg["cwd"] = own
+				}
+				if err := os.MkdirAll(filepath.Join(dir, own), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				b.send(map[string]any{"id": "reg", "method": "mcp.register", "params": map[string]any{"cwd": dir, "servers": map[string]any{"s": cfg}}})
+				if m := b.answer("reg"); m["error"] != nil {
+					t.Fatal(m)
+				}
+				return filepath.Join(dir, own, "server.log")
+			}
+			closeAll := func() {
+				b.send(map[string]any{"id": "close", "method": "mcp.close", "params": map[string]any{}})
+				if m := b.answer("close"); m["error"] != nil {
+					t.Fatal(m)
+				}
+			}
+			dirA, dirB := filepath.Join(b.home, "a"), filepath.Join(b.home, "b")
+			logA := register(dirA)
+			always := func() map[string]any { return map[string]any{"allow": true, "always": true} }
+			if m := b.run("s", b.plan("s", "mcp", c, "ask"), always); m["error"] != nil {
+				t.Fatal(m)
+			}
+			before, after := b.plan("s", "mcp", c, "auto"), b.plan("s", "mcp", c, "auto")
+			closeAll()
+			if m := b.run("s", before, nil); !failed(m, codePlan) { // nothing is registered
+				t.Fatal(m)
+			}
+			logB := register(dirB)
+			if m := b.run("s", after, nil); !failed(m, codePlan) { // registered elsewhere
+				t.Fatal(m)
+			}
+			p := b.plan("s", "mcp", c, "ask")
+			if p["decision"] != "ask" {
+				t.Fatal(p)
+			}
+			if m := b.run("s", p, func() map[string]any { return map[string]any{"allow": false} }); !failed(m, codeDenied) {
+				t.Fatal(m)
+			}
+			closeAll()
+			if s := logged(logB); s != "" {
+				t.Fatal(s) // neither started nor called
+			}
+			register(dirA)
+			if p := b.plan("s", "mcp", c, "ask"); p["decision"] != "allow" {
+				t.Fatal(p)
+			}
+			if s := logged(logA); strings.Count(s, "call") != 1 || strings.Count(s, "start") != 1 {
+				t.Fatal(s)
+			}
+		}
+	}
+}

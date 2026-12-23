@@ -11,7 +11,7 @@
 | Go → JS | `event` | runId별 `seq`가 1부터 늘어납니다. `tool:end`는 작업마다 한 번입니다. |
 | JS → Go | `cancel` | 해당 runId의 남은 계획과 실행을 취소합니다. 반복해도 안전합니다. 코어가 파일을 이미 쓴 편집은 취소되지 않고 성공으로 답합니다. |
 | JS → Go | `session.reset` | 세션의 계획과 기억한 승인을 지우고, 승인을 기다리는 실행을 취소합니다. 새 대화와 세션 전환에서 부릅니다. |
-| JS → Go | `mcp.register` | 서버 정의를 등록하거나 바꿉니다. 시작하지는 않습니다. `cwd`는 서버를 실행할 기본 폴더(절대 경로)입니다. 한도(`directToolLimit`·`maxDirectTools`·`idleMs`·`duoTimeoutMs`)는 코어를 시작했거나 `mcp.close`를 부른 뒤 첫 등록에서만 적용합니다. |
+| JS → Go | `mcp.register` | 서버 정의를 등록하거나 바꿉니다. 시작하지는 않습니다. `cwd`는 서버를 실행할 기본 폴더(절대 경로)입니다. `cwd`와 한도(`directToolLimit`·`maxDirectTools`·`idleMs`·`duoTimeoutMs`)는 코어를 시작했거나 `mcp.close`를 부른 뒤 첫 등록에서만 적용합니다. |
 | JS → Go | `mcp.connect` | 서버를 시작하고 연결이 끝나면 답합니다. `mcp.stop`은 종료(등록 유지), `mcp.disconnect`는 종료와 등록 삭제, `mcp.close`는 전체 종료입니다. 기다리는 동안 다른 호출을 막지 않습니다. |
 | Go → JS | `mcp.status` | 상태가 바뀐 서버의 `status`·`error`·`cached`·`tools`와 실행 중인 서버 전체의 `modes`. `mcp.*` 호출의 답보다 먼저 보내며(`tool.run`이 서버를 시작한 경우의 순서는 정하지 않음), 뒤에 온 알림이 항상 최신입니다. |
 
@@ -20,7 +20,7 @@
 
 `tool.plan`의 `mode`는 `ask`(기본)·`acceptEdits`·`auto`, `provider`는 정책을 찾는 이름(기본 `ollama`)입니다.
 도구는 `read_file`·`list_dir`·`glob`·`grep`·`write_file`·`edit_file`·`run_shell`·`mcp`와 `external`입니다.
-`mcp`는 코어가 MCP 서버의 도구를 부릅니다. 인자는 `server`·`tool`·`arguments`(객체)·`direct`(모델에 직접 노출된 이름으로 불렀는지)입니다. 권한 판정, 승인, 호출이 한 계획이고 서버의 `readOnlyHint`는 믿지 않습니다. 계획은 그때의 서버 정의에 묶입니다. 실행 전에 서버를 다시 등록하거나 삭제하면 호출하지 않고 `-32003`으로 끝나며, 기억한 승인은 정의가 같을 때만 적용합니다. 결과에 `isError`가 있습니다. `cancel`하면 서버에 `notifications/cancelled`를 보내고 `-32004`로 끝나며, 서버를 시작하던 중이면 시작은 계속됩니다.
+`mcp`는 코어가 MCP 서버의 도구를 부릅니다. 인자는 `server`·`tool`·`arguments`(객체)·`direct`(모델에 직접 노출된 이름으로 불렀는지)입니다. 권한 판정, 승인, 호출이 한 계획이고 서버의 `readOnlyHint`는 믿지 않습니다. 계획은 그때의 서버 정의에 묶입니다. 실행 전에 서버를 다시 등록하거나 삭제하거나 `mcp.close`를 부르면 호출하지 않고 `-32003`으로 끝나며, 기억한 승인은 정의와 기본 폴더(`mcp.register`의 `cwd`)가 같을 때만 적용합니다. 결과에 `isError`가 있습니다. `cancel`하면 서버에 `notifications/cancelled`를 보내고 `-32004`로 끝나며, 서버를 시작하던 중이면 시작은 계속됩니다.
 `external`은 아직 JS가 실행하는 도구(스킬, 이미지, MCP 검색)의 권한 판정용입니다. 인자는 `name`·`label`·`mcp`·`readOnly`·`edits`·`preview`·`arguments`이고, `tool.run`이 성공했을 때만 JS가 한 번 실행합니다.
 `run_shell` 결과에는 `isError`가 있습니다. 취소된 명령은 `-32004`의 `data.text`에 그때까지의 출력을 담습니다.
 쓰지 않은 계획은 5분, 열린 승인 질문은 12시간 뒤 만료됩니다.

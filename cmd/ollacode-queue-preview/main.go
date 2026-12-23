@@ -1,4 +1,4 @@
-// Command ollacode-queue-preview exercises the native queue and service entry points
+// Command ollacode-queue-preview exercises the native queue, service and validation entry points
 // without replacing the installed CLI or changing the JS bridge.
 package main
 
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 
@@ -14,23 +15,59 @@ import (
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/proc"
 	"github.com/qqqqdh/ollacode/internal/service"
+	"github.com/qqqqdh/ollacode/internal/team/verify"
 )
+
+var errFailed = errors.New("검증 실패")
+var errUsage = errors.New("queue, service, verify --node <Node.js 절대 경로> <파일> 또는 isolate <파일> 명령을 입력하세요.")
+
+func validation(args []string) error {
+	var check verify.Check
+	switch {
+	case args[0] == "isolate" && len(args) == 2:
+		check = verify.Isolated
+	case args[0] == "verify" && len(args) == 4 && args[1] == "--node":
+		check = verify.Node(args[2])
+	default:
+		return errUsage
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	result, err := check(ctx, dir, args[len(args)-1])
+	if err != nil {
+		return err
+	}
+	if !result.OK {
+		fmt.Println("FAIL · " + result.Log)
+		return errFailed
+	}
+	fmt.Println("PASS · " + result.Log)
+	return nil
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if !errors.Is(err, errFailed) {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("queue 또는 service 명령을 입력하세요.")
+		return errUsage
 	}
 	switch args[0] {
+	case "verify", "isolate":
+		return validation(args)
 	case "queue", "queue-worker", "service", "service-worker", "service-login":
 	default:
-		return errors.New("queue 또는 service 명령을 입력하세요.")
+		return errUsage
 	}
 	home, err := config.UserHome()
 	if err != nil {

@@ -41,6 +41,9 @@ func (b *box) plan(session, tool string, args map[string]any, mode string) map[s
 	b.n++
 	b.send(map[string]any{"id": b.n, "method": "tool.plan", "params": map[string]any{"sessionId": session, "runId": "r", "cwd": b.cwd, "tool": tool, "args": args, "mode": mode}})
 	m := b.next()
+	for m["method"] == "mcp.status" { // sent whenever a server changes
+		m = b.next()
+	}
 	res, ok := m["result"].(map[string]any)
 	if !ok {
 		b.t.Fatal(m)

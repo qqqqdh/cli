@@ -1,86 +1,89 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { createHash } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { CONFIG_DIR, duoStageTimeout } from './config.js';
-import { duoVersion } from './duoRoles.js';
+import { duoStageTimeout } from './config.js';
 import { serverMeta, matchesTriggers } from './mcpConfig.js';
+import { core as sharedCore } from './core.js';
 
-const WIN_SHIMS = new Set(['npx', 'npm', 'pnpm', 'yarn', 'bunx', 'uvx']);
-const CONNECT_TIMEOUT_MS = 180_000; // first `npx` run downloads the package
-const CALL_TIMEOUT_MS = 600_000; // reverse-engineering calls can be slow
-const CACHE_DIR = path.join(CONFIG_DIR, 'mcp-cache');
-
-/** Identity of a server definition: a changed command/url/env means the cached tool list is stale. */
-const defHash = (c) => createHash('sha1').update(JSON.stringify([c.command, c.args, c.url, c.env, c.cwd]))
-  .update(c.builtin === 'duo' ? duoVersion : '').digest('hex').slice(0, 12);
-
-function readCatalog(name, config) {
-  try {
-    const c = JSON.parse(fs.readFileSync(path.join(CACHE_DIR, `${name}.json`), 'utf8'));
-    return c.hash === defHash(config) ? c.tools : null;
-  } catch { return null; }
-}
-
-function writeCatalog(name, config, tools) {
-  try {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-    const slim = tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }));
-    fs.writeFileSync(path.join(CACHE_DIR, `${name}.json`), JSON.stringify({ hash: defHash(config), updated: new Date().toISOString(), tools: slim }));
-  } catch {}
-}
+const whole = (n) => { n = Math.floor(Number(n)); return n > 0 ? Math.min(n, 1e9) : 0; };
 
 /**
- * MCP servers start lazily: a server is only launched when one of its tools is called, when
- * the user's message mentions it (prefetch), or when it is marked `essential: true`.
- * Tool lists are cached on disk so tools can be searched without launching the server.
+ * The MCP servers of the user. The Go core starts and stops them, keeps their tool lists
+ * and makes the calls; this class mirrors their state so that the screen and the prompt
+ * can read it without waiting. A core has one set of servers, so it has one manager.
+ *
+ * Servers start lazily: when one of their tools is called, when the user's message mentions
+ * them (prefetch), or when they are marked `essential: true`.
  * Status: 'idle' (not running) | 'connecting' | 'connected' | 'failed' | 'disabled'.
  */
 export class McpManager {
-  constructor({ directToolLimit = 20, maxDirectTools = 30, mcpIdleMinutes = 10, duoStageTimeoutMs } = {}) {
-    this.duoTimeout = 5 * duoStageTimeout(duoStageTimeoutMs) + 60_000;
-    this.directToolLimit = directToolLimit;
-    this.maxDirectTools = maxDirectTools;
-    this.idleMs = mcpIdleMinutes > 0 ? mcpIdleMinutes * 60_000 : 0;
-    /** @type {Map<string, {config:any, client?:Client, tools:any[], cached:boolean, status:string, error?:string, stderr:string, promise?:Promise<void>, timer?:any}>} */
+  constructor({ directToolLimit = 20, maxDirectTools = 30, mcpIdleMinutes = 10, duoStageTimeoutMs } = {}, core = sharedCore()) {
+    this.core = core;
+    this.options = {
+      cwd: process.cwd(), // where servers run, as when Node started them
+      directToolLimit: whole(directToolLimit), maxDirectTools: whole(maxDirectTools),
+      idleMs: mcpIdleMinutes > 0 ? Math.min(mcpIdleMinutes * 60_000, 1e12) : 0,
+      duoTimeoutMs: 5 * duoStageTimeout(duoStageTimeoutMs) + 60_000,
+    };
+    /** @type {Map<string, {config:any, tools:any[], cached:boolean, status:string, error?:string, promise?:Promise<void>}>} */
     this.servers = new Map();
     this.modes = new Map();
+    this.changed = new Set(); // names the core has not been told about
+    this.child = null; // the core process that knows the servers
     this.onStatus = () => {};
   }
 
   /** Registers servers without starting them; `essential` ones are connected right away. */
-  registerAll(serverConfigs, onStatus = () => {}) {
+  async registerAll(serverConfigs, onStatus = () => {}) {
     this.onStatus = onStatus;
-    const essential = [];
-    for (const [name, cfg] of Object.entries(serverConfigs)) {
-      this.register(name, cfg);
-      if (cfg.essential && !cfg.disabled) essential.push(this.ensure(name).catch(() => {}));
-    }
-    return Promise.all(essential);
+    const entries = Object.entries(serverConfigs);
+    for (const [name, cfg] of entries) this.register(name, cfg);
+    // Without a core every use of a server reports the reason.
+    if (entries.length) await this.sync().catch(() => {});
+    await Promise.all(entries.filter(([, cfg]) => cfg.essential && !cfg.disabled).map(([name]) => this.ensure(name).catch(() => {})));
   }
 
   register(name, config) {
-    const old = this.servers.get(name);
-    old?.client?.close().catch(() => {});
-    clearTimeout(old?.timer);
-    const cached = config.disabled ? null : readCatalog(name, config);
-    this.servers.set(name, {
-      config,
-      tools: cached ?? [],
-      cached: !!cached,
-      status: config.disabled ? 'disabled' : 'idle',
-      stderr: '',
-    });
-    this.computeModes();
+    this.servers.set(name, { config, tools: [], cached: false, status: config.disabled ? 'disabled' : 'idle' });
+    this.modes.delete(name);
+    this.changed.add(name);
+    this.sync().catch(() => {});
   }
 
-  /** Connects every listed server now (used by `mcp add` to verify a new server). */
-  async connectAll(serverConfigs, onStatus = () => {}) {
-    this.onStatus = onStatus;
-    await Promise.all(Object.entries(serverConfigs).map(([name, cfg]) => this.connect(name, cfg)));
+  /** Tells the core about new servers, or about all of them after the core was started again. */
+  sync() {
+    const next = (this.syncing ?? Promise.resolve()).catch(() => {}).then(async () => {
+      await this.core.start();
+      if (this.core.child !== this.child) {
+        this.child = this.core.child;
+        this.core.mcp = this;
+        for (const name of this.servers.keys()) this.changed.add(name);
+      }
+      const names = [...this.changed].filter((name) => this.servers.has(name));
+      this.changed.clear();
+      if (!names.length) return;
+      const servers = Object.fromEntries(names.map((name) => [name, this.servers.get(name).config]));
+      try { await this.core.request('mcp.register', { ...this.options, servers }); }
+      catch (e) { for (const name of names) this.changed.add(name); throw e; }
+    });
+    return this.syncing = next;
+  }
+
+  /** mcp.status from the core. */
+  receive({ servers, modes }) {
+    this.modes = new Map(Object.entries(modes));
+    for (const { name, status, error, cached, tools } of servers) {
+      const entry = this.servers.get(name);
+      if (!entry || this.changed.has(name)) continue; // about an older definition
+      const before = entry.status;
+      const waiting = status === 'idle' && entry.promise; // not started yet
+      Object.assign(entry, { status: waiting ? 'connecting' : status, error: error || undefined, cached, tools });
+      if (status !== before && (status === 'connected' || status === 'failed')) this.onStatus(name, entry);
+    }
+  }
+
+  /** The core has ended, and every server with it. */
+  lost() {
+    this.child = null;
+    this.modes.clear();
+    for (const s of this.servers.values()) if (s.status === 'connected' || s.status === 'connecting') s.status = 'idle';
   }
 
   async connect(name, config) {
@@ -94,15 +97,15 @@ export class McpManager {
     const entry = this.servers.get(name);
     if (!entry) return Promise.reject(new Error(`MCP 서버 '${name}'가 설정되어 있지 않습니다.`));
     if (entry.status === 'disabled') return Promise.reject(new Error(`MCP 서버 '${name}'는 비활성화되어 있습니다.`));
-    if (entry.status === 'connected') { this.touch(name); return Promise.resolve(); }
-    if (entry.status === 'connecting') return entry.promise;
-    entry.status = 'connecting';
-    entry.error = undefined;
-    entry.promise = this.start(name, entry).then(
-      () => { this.onStatus(name, entry); },
-      (e) => { this.onStatus(name, entry); throw e; },
-    );
-    return entry.promise;
+    if (entry.promise) return entry.promise;
+    if (entry.status !== 'connected') Object.assign(entry, { status: 'connecting', error: undefined });
+    return entry.promise = this.sync().then(() => this.core.request('mcp.connect', { name })).then(() => {}, (e) => {
+      if (entry.status !== 'failed') { // the core could not even try
+        Object.assign(entry, { status: 'failed', error: e.message });
+        if (this.servers.get(name) === entry) this.onStatus(name, entry);
+      }
+      throw e;
+    }).finally(() => { entry.promise = undefined; });
   }
 
   /** Background connect, e.g. when the user's message mentions the server. */
@@ -110,82 +113,16 @@ export class McpManager {
     this.ensure(name).catch(() => {});
   }
 
-  async start(name, entry) {
-    const { config } = entry;
-    try {
-      let transport;
-      if (config.url) {
-        const opts = { requestInit: { headers: config.headers ?? {} } };
-        transport = config.type === 'sse'
-          ? new SSEClientTransport(new URL(config.url), opts)
-          : new StreamableHTTPClientTransport(new URL(config.url), opts);
-      } else {
-        let command = config.command;
-        if (process.platform === 'win32' && WIN_SHIMS.has(command)) command += '.cmd';
-        transport = new StdioClientTransport({
-          command,
-          args: config.args ?? [],
-          env: { ...getDefaultEnvironment(), ...(config.env ?? {}) },
-          cwd: config.cwd,
-          stderr: 'pipe',
-        });
-        transport.stderr?.on('data', (d) => {
-          entry.stderr = (entry.stderr + d).slice(-8000);
-        });
-      }
-      const client = new Client({ name: 'ollacode', version: '0.4.0' });
-      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
-      const tools = [];
-      let cursor;
-      do {
-        const page = await client.listTools({ cursor }, { timeout: CONNECT_TIMEOUT_MS });
-        tools.push(...page.tools);
-        cursor = page.nextCursor;
-      } while (cursor);
-      if (this.servers.get(name) !== entry) { await client.close(); return; } // replaced meanwhile
-      entry.client = client;
-      entry.tools = tools;
-      entry.cached = true;
-      entry.status = 'connected';
-      writeCatalog(name, config, tools);
-      this.touch(name);
-    } catch (e) {
-      entry.status = 'failed';
-      entry.error = e.message + (entry.stderr ? `\n${entry.stderr.slice(-1500)}` : '');
-      throw new Error(`MCP 서버 '${name}' 연결 실패: ${e.message}`);
-    } finally {
-      this.computeModes();
-    }
-  }
-
-  /** Restarts the idle timer; lazy servers are stopped after a quiet period to free memory. */
-  touch(name) {
-    const entry = this.servers.get(name);
-    if (!entry || entry.activeCalls || !this.idleMs || entry.config.essential) return;
-    clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => this.stop(name), this.idleMs);
-    entry.timer.unref?.();
-  }
-
   /** Stops a running server but keeps it registered (and its cached tool list). */
   async stop(name) {
-    const entry = this.servers.get(name);
-    if (!entry || entry.status !== 'connected') return;
-    clearTimeout(entry.timer);
-    const client = entry.client;
-    entry.client = undefined;
-    entry.status = 'idle';
-    this.computeModes();
-    await client?.close().catch(() => {});
+    if (this.servers.get(name)?.status === 'connected') await this.core.request('mcp.stop', { name });
   }
 
   async disconnect(name) {
-    const s = this.servers.get(name);
-    if (!s) return;
-    clearTimeout(s.timer);
-    this.servers.delete(name);
-    this.computeModes();
-    await s.client?.close().catch(() => {});
+    if (!this.servers.delete(name)) return;
+    this.modes.delete(name);
+    await this.syncing?.catch(() => {});
+    if (this.child) await this.core.request('mcp.disconnect', { name }).catch(() => {}); // a lost core has no servers
   }
 
   connected() {
@@ -208,19 +145,6 @@ export class McpManager {
   /** Enabled servers whose trigger words appear in the text. */
   relevantTo(text) {
     return this.enabled().filter(([name, s]) => matchesTriggers(text, serverMeta(name, s.config).triggers)).map(([n]) => n);
-  }
-
-  /** Small running servers go direct while the overall direct-tool budget lasts; the rest use the router. */
-  computeModes() {
-    this.modes.clear();
-    let budget = this.maxDirectTools;
-    const servers = this.connected().sort((a, b) => a[1].tools.length - b[1].tools.length);
-    for (const [name, s] of servers) {
-      let mode = s.config.mode ?? 'auto';
-      if (mode === 'auto') mode = s.tools.length <= this.directToolLimit && s.tools.length <= budget ? 'direct' : 'router';
-      if (mode === 'direct') budget -= s.tools.length;
-      this.modes.set(name, mode);
-    }
   }
 
   modeOf(name) {
@@ -281,39 +205,23 @@ export class McpManager {
     return this.enabled().filter(([, s]) => !s.tools.length).map(([n]) => n);
   }
 
-  async call(server, toolName, args, signal, onprogress) {
-    await this.ensure(server);
-    const s = this.servers.get(server);
-    s.activeCalls = (s.activeCalls ?? 0) + 1;
-    clearTimeout(s.timer);
-    try {
-      const result = await s.client.callTool(
-        { name: toolName, arguments: args ?? {} },
-        undefined,
-        { signal, onprogress, timeout: s.config.builtin === 'duo' ? this.duoTimeout : CALL_TIMEOUT_MS, resetTimeoutOnProgress: true },
-      );
-      return formatResult(result);
-    } finally {
-      s.activeCalls--;
-      this.touch(server);
-    }
+  /** Asks the core to judge one call. The plan is run with core.finish, which also cancels it. */
+  async plan({ server, tool, args, direct = false }, context) {
+    await this.sync();
+    return this.core.plan('mcp', { server, tool, arguments: args ?? {}, direct }, context);
+  }
+
+  /** For callers that already hold permission; the agent plans with its own mode. */
+  async call(server, tool, args, signal) {
+    const plan = await this.plan({ server, tool, args }, { cwd: process.cwd(), mode: 'auto' });
+    if (plan.decision === 'deny') throw new Error(plan.reason);
+    return this.core.finish(plan, { signal });
   }
 
   async closeAll() {
-    for (const [, s] of this.servers) clearTimeout(s.timer);
-    await Promise.allSettled(this.connected().map(([, s]) => s.client.close()));
+    await this.syncing?.catch(() => {});
+    if (!this.child || this.child !== this.core.child) return;
+    this.lost();
+    await this.core.request('mcp.close', {}, 10_000).catch(() => {});
   }
-}
-
-function formatResult(result) {
-  const parts = [];
-  for (const c of result.content ?? []) {
-    if (c.type === 'text') parts.push(c.text);
-    else if (c.type === 'resource') parts.push(c.resource?.text ?? `[resource ${c.resource?.uri}]`);
-    else if (c.type === 'resource_link') parts.push(`[resource ${c.uri}]`);
-    else parts.push(`[${c.type} content omitted]`);
-  }
-  if (!parts.length && result.structuredContent) parts.push(JSON.stringify(result.structuredContent, null, 1));
-  const text = parts.join('\n') || '(empty result)';
-  return { text: result.isError ? `ERROR: ${text}` : text, isError: !!result.isError };
 }

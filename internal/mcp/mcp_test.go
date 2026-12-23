@@ -203,7 +203,7 @@ func short(t *testing.T) context.Context {
 func js(t *testing.T, home string, cases map[string]any) *jscompat.Value {
 	t.Helper()
 	src, _ := filepath.Abs("../../src")
-	if _, err := os.Stat(filepath.Join(src, "mcp.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(src, "mcpConfig.js")); err != nil {
 		t.Skip("기준 JS가 없습니다")
 	}
 	file := filepath.Join(t.TempDir(), "cases.json")
@@ -694,7 +694,7 @@ func TestCrashedServerStartsAgain(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var seen []Status
-	m := manager(t, Options{OnStatus: func(s Server) { mu.Lock(); defer mu.Unlock(); seen = append(seen, s.Status) }})
+	m := manager(t, Options{OnStatus: func(_ *Manager, s Server) { mu.Lock(); defer mu.Unlock(); seen = append(seen, s.Status) }})
 	m.Register("s", stdio(t))
 	if _, err := m.Call(short(t), "s", "text", nil, nil); err != nil {
 		t.Fatal(err)
@@ -708,7 +708,11 @@ func TestCrashedServerStartsAgain(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(seen, []Status{Connected, Connected}) {
+	count := map[Status]int{}
+	for _, s := range seen {
+		count[s]++
+	}
+	if count[Connecting] != 2 || count[Connected] != 2 || count[Idle] != 1 || count[Failed] != 0 {
 		t.Fatal(seen)
 	}
 }
@@ -736,7 +740,7 @@ func TestClosingEndsTheWholeTree(t *testing.T) {
 
 func TestProgressMovesTheDeadline(t *testing.T) {
 	t.Parallel()
-	s, err := open(short(t), stdio(t), &tail{})
+	s, err := open(short(t), stdio(t), "", &tail{})
 	if err != nil {
 		t.Fatal(err)
 	}

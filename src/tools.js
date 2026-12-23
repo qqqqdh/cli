@@ -160,6 +160,7 @@ export function routerTools(mcp) {
       readOnly: true,
       preview: (a) => a.query,
       async run(a) {
+        await mcp.sync().catch(() => {}); // cached tool lists; starting a server reports a missing core
         // A server that has never run has no cached tool list yet: start it if the query is about it
         // (or if nothing else matched), so its tools become searchable.
         const terms = String(a.query).toLowerCase().split(/\s+/).filter(Boolean);
@@ -205,15 +206,7 @@ export function routerTools(mcp) {
         },
         required: ['name', 'arguments'],
       },
-      // Permission is decided per target tool in the agent.
-      preview: (a) => `${a.name} ${JSON.stringify(a.arguments ?? {})}`,
-      async run(a, ctx) {
-        const found = mcp.resolve(a.name);
-        if (!found) throw new Error(`Unknown tool '${a.name}'. Use mcp_search_tools first.`);
-        let args = a.arguments ?? {};
-        if (typeof args === 'string') args = JSON.parse(args);
-        return mcp.call(found.server, found.tool.name, args, ctx.signal);
-      },
+      // No run: the agent hands the target tool to the core, which decides and calls it.
     },
   ];
 }

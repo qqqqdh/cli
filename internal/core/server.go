@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/qqqqdh/ollacode/internal/config"
+	"github.com/qqqqdh/ollacode/internal/jscompat"
+	"github.com/qqqqdh/ollacode/internal/mcp"
 	"github.com/qqqqdh/ollacode/internal/permission"
 	"github.com/qqqqdh/ollacode/internal/tools"
 )
@@ -43,6 +45,8 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return e.Message }
 
+var errNotReady = &rpcError{Code: codeNotReady, Message: "initialize가 먼저 필요합니다"}
+
 type message struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -67,6 +71,7 @@ type plan struct {
 	label, preview   string
 	edits            bool
 	writes           bool         // the core itself changes a file
+	mcp              bool         // the result tells whether the tool failed
 	recheck          func() error // rules that may have changed since the plan was made
 	do               func(context.Context) (tools.Output, error)
 	expires          time.Time
@@ -91,6 +96,8 @@ type Server struct {
 	writeMu sync.Mutex
 	out     io.Writer
 
+	statusMu sync.Mutex // keeps mcp.status messages in order; taken before mu
+
 	mu      sync.Mutex
 	ready   bool
 	plans   map[string]*plan
@@ -99,6 +106,7 @@ type Server struct {
 	always  map[string]map[string]bool // approvals by session
 	nextID  int
 	probes  int
+	mcp     *mcp.Manager // nil until servers are registered
 }
 
 // Serve handles messages until in ends, then cancels whatever is still running.
@@ -123,6 +131,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opt Options) error 
 	s := &Server{opt: opt, ctx: ctx, out: out, plans: map[string]*plan{}, runs: map[string]*run{}, replies: map[string]chan message{}, always: map[string]map[string]bool{}}
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer s.closeMCP()
 	defer stop()
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 64<<10), maxMessage)
@@ -144,12 +153,18 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opt Options) error 
 			continue // no client notifications are defined
 		}
 		// Ordering matters for these: a cancel or run must see the plan sent before it.
-		if m.Method != "tool.run" {
+		var start func() (any, error)
+		var err error
+		switch m.Method {
+		case "tool.run":
+			start, err = s.begin(m.Params)
+		case "mcp.connect", "mcp.stop", "mcp.disconnect", "mcp.close":
+			start, err = s.beginMCP(m.Method, m.Params)
+		default:
 			res, err := s.handle(m)
 			s.reply(m.ID, res, err)
 			continue
 		}
-		start, err := s.begin(m.Params)
 		if err != nil {
 			s.reply(m.ID, nil, err)
 			continue
@@ -231,7 +246,7 @@ func (s *Server) handle(m message) (any, error) {
 	ready := s.ready
 	s.mu.Unlock()
 	if !ready {
-		return nil, &rpcError{Code: codeNotReady, Message: "initialize가 먼저 필요합니다"}
+		return nil, errNotReady
 	}
 	switch m.Method {
 	case "tool.plan":
@@ -240,6 +255,8 @@ func (s *Server) handle(m message) (any, error) {
 		return s.cancel(m.Params)
 	case "session.reset":
 		return s.reset(m.Params)
+	case "mcp.register":
+		return s.registerMCP(m.Params)
 	}
 	return nil, &rpcError{Code: codeMethod, Message: "지원하지 않는 호출 " + m.Method}
 }
@@ -257,7 +274,7 @@ func (s *Server) initialize(raw json.RawMessage) (any, error) {
 			Message: fmt.Sprintf("코어 버전 불일치 · 코어 %s/규약 %d · 요청 %s/규약 %d", s.opt.Version, ProtocolVersion, p.ClientVersion, p.ProtocolVersion),
 			Data:    map[string]any{"coreVersion": s.opt.Version, "protocolVersion": ProtocolVersion}}
 	}
-	names := append(tools.Names(), "external")
+	names := append(tools.Names(), "external", "mcp")
 	if s.opt.TestTools {
 		names = append(names, "approval_probe")
 	}
@@ -334,6 +351,18 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 			req, known = permission.Request{Tool: e.Name, MCP: e.MCP, ReadOnly: e.ReadOnly, Edits: e.Edits}, true
 			pl.label, pl.preview, args = e.Label, e.Preview, e.Args
 		}
+		var call mcpCall
+		var callArgs *jscompat.Value
+		if p.Tool == "mcp" {
+			var err error
+			if call, callArgs, err = parseCall(p.Args); err != nil {
+				return nil, err
+			}
+			req, pl.label = call.request()
+			known, pl.mcp, pl.preview = true, true, string(call.Arguments)
+			// Labels can be ambiguous (a__b + c, a + b__c), so the key has both names.
+			args, _ = json.Marshal(call)
+		}
 		if !known {
 			return deny("policy", errors.New("코어가 지원하지 않는 도구 "+p.Tool)), nil
 		}
@@ -376,6 +405,8 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 		pl.recheck = func() error { _, err := decide(true); return err }
 		if p.Tool == "external" {
 			pl.do = func(context.Context) (tools.Output, error) { return tools.Output{}, nil }
+		} else if pl.mcp {
+			pl.do = func(ctx context.Context) (tools.Output, error) { return s.callMCP(ctx, call, callArgs) }
 		} else {
 			ready, err := tools.Prepare(p.Tool, p.Cwd, p.Args, p.Fast)
 			var ae *tools.ArgError
@@ -465,7 +496,7 @@ func (s *Server) begin(raw json.RawMessage) (func() (any, error), error) {
 			return nil, err
 		}
 		res := map[string]any{"text": out.Text}
-		if out.Shell {
+		if out.Shell || pl.mcp {
 			res["isError"] = out.Failed
 		}
 		return res, nil

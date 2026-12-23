@@ -636,18 +636,26 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     if (!h) return { isError: true, text: `ERROR: unknown tool '${name}'. Available: ${[...handlers.keys()].join(', ')}` };
 
     // What is really about to run: router calls are judged by their target tool.
-    let label = name, preview;
+    let label = name, preview, call; // call: one that the core makes to an MCP server
     if (h.kind === 'mcp') {
+      call = { server: h.server, tool: h.tool.name, args, direct: true };
       preview = JSON.stringify(args);
     } else if (h.tool.name === 'mcp_call_tool') {
       const target = this.mcp.resolve(args.name);
-      label = target ? `${target.server}/${target.tool.name}` : String(args.name);
-      preview = JSON.stringify(args.arguments ?? {});
+      if (!target) return { isError: true, text: `ERROR: Unknown tool '${args.name}'. Use mcp_search_tools first.` };
+      let given = args.arguments ?? {};
+      if (typeof given === 'string') {
+        try { given = JSON.parse(given) ?? {}; }
+        catch (e) { return { isError: true, text: `ERROR: ${e.message}` }; }
+      }
+      call = { server: target.server, tool: target.tool.name, args: given };
+      label = `${call.server}/${call.tool}`;
+      preview = JSON.stringify(call.args);
     } else {
       preview = h.tool.preview?.(args) ?? JSON.stringify(args);
     }
-    const inCore = h.kind !== 'mcp' && builtinTools.includes(h.tool);
-    const edits = h.kind !== 'mcp' && !!h.tool.edits;
+    const inCore = !!call || builtinTools.includes(h.tool);
+    const edits = !call && !!h.tool.edits;
 
     // The core judges the call and, for edits, computes the change before anything is shown.
     const failed = (e, text = e.message) => {
@@ -657,8 +665,8 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     let plan;
     try {
       const request = { cwd: this.cwd, fast: this.fast, session: this.session, provider: this.config.provider, mode: this.config.permissionMode, restricted: !!this.config.restricted };
-      plan = inCore ? await core().plan(name, args, request) : await core().plan('external', {
-        name, label, preview, mcp: h.kind === 'mcp', readOnly: h.kind !== 'mcp' && !!h.tool.readOnly, edits, arguments: args,
+      plan = call ? await this.mcp.plan(call, request) : inCore ? await core().plan(name, args, request) : await core().plan('external', {
+        name, label, preview, mcp: false, readOnly: !!h.tool.readOnly, edits, arguments: args,
       }, request);
     } catch (e) { return failed(e); }
     if (plan.stage === 'policy') return { isError: true, text: 'ERROR: ' + plan.reason };
@@ -691,9 +699,7 @@ ${core.map((k) => `- ${k.name}: ${oneLine(k.description, 160)}`).join('\n') || '
     try {
       if (plan.decision === 'deny') throw Object.assign(Error(plan.reason), { code: plan.code });
       let output = await core().finish(plan, { signal, confirm });
-      if (!inCore) output = h.kind === 'mcp'
-        ? await this.mcp.call(h.server, h.tool.name, args, signal)
-        : await h.tool.run(args, { cwd: this.cwd, signal, fast: this.fast });
+      if (!inCore) output = await h.tool.run(args, { cwd: this.cwd, signal, fast: this.fast });
       if (plan.edit) this.undoStack.at(-1)?.push({ path: plan.edit.path, before: plan.edit.before, after: plan.edit.after });
       const result = typeof output === 'string' ? { text: output } : output;
       this.emit({ type: 'idle' });

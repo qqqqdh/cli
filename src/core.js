@@ -22,6 +22,7 @@ export class Core{
     this.pending=new Map();
     this.asking=new Map(); // runId → the dialog of that run
     this.id=0;
+    this.mcp=null; // the McpManager whose servers this core runs
   }
   start(){
     // A new call may start a new core after a crash; the failed call itself stays failed.
@@ -85,6 +86,7 @@ export class Core{
   receive(child,m){
     if(child!==this.child)return;
     if(m.method==='event')return this.onEvent?.(m.params);
+    if(m.method==='mcp.status')return this.mcp?.receive(m.params);
     if(m.method==='ui.confirm')return void this.ask(child,m);
     if(m.method)return this.send({id:m.id,error:{code:-32601,message:'지원하지 않는 호출'}});
     const p=this.settle(m.id);
@@ -104,6 +106,7 @@ export class Core{
     for(const s of [child,child.stdin,child.stdout,child.stderr])s.unref?.();
     child.stdin.destroy();
     child.kill();
+    this.mcp?.lost();
     for(const [id] of this.pending)this.settle(id).reject(error);
   }
   close(){if(this.child)this.lose(this.child,fail('Go 코어 종료','CORE_LOST'));}

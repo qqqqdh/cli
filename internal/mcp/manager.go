@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -59,7 +60,10 @@ type Options struct {
 	Idle           time.Duration // stops a quiet server; 0 never does
 	DuoTimeout     time.Duration // for calls of the built-in duo server; 0 means 26 minutes
 	CatalogVersion string        // makes cached tool lists of the built-in duo server stale
-	OnStatus       func(Server)  // called without a lock, from any goroutine
+	Dir            string        // where servers run that do not set cwd; empty means the folder of this process
+	// OnStatus is called after every change of a status that Register, Disconnect and
+	// Close did not make. It is called without a lock, from any goroutine.
+	OnStatus func(*Manager, Server)
 }
 
 type entry struct {
@@ -163,7 +167,7 @@ func (m *Manager) Connect(ctx context.Context, name string, cfg *jscompat.Value)
 
 func (m *Manager) report(s Server) {
 	if m.opt.OnStatus != nil {
-		m.opt.OnStatus(s)
+		m.opt.OnStatus(m, s)
 	}
 }
 
@@ -191,7 +195,7 @@ func (m *Manager) Ensure(ctx context.Context, name string) error {
 		a := &attempt{done: make(chan struct{})}
 		e.attempt = a
 		m.starting.Add(1)
-		go m.start(e, a)
+		go m.start(e, a, e.Server)
 	}
 	a := e.attempt
 	m.mu.Unlock()
@@ -206,8 +210,9 @@ func (m *Manager) Ensure(ctx context.Context, name string) error {
 // Prefetch connects in the background, such as when a message mentions the server.
 func (m *Manager) Prefetch(name string) { go m.Ensure(m.ctx, name) }
 
-func (m *Manager) start(e *entry, a *attempt) {
-	s, err := open(m.ctx, e.Config, &e.stderr)
+func (m *Manager) start(e *entry, a *attempt, connecting Server) {
+	m.report(connecting)
+	s, err := open(m.ctx, e.Config, m.opt.Dir, &e.stderr)
 	var tools []Tool
 	if err == nil {
 		tools, err = s.list(m.ctx)
@@ -258,8 +263,10 @@ func (m *Manager) watch(e *entry, s *session) {
 		e.Status = Idle
 		m.computeModes()
 	}
+	snapshot := e.Server
 	m.mu.Unlock()
 	if gone {
+		m.report(snapshot)
 		s.close()
 	}
 }
@@ -289,7 +296,9 @@ func (m *Manager) stop(e *entry) <-chan struct{} {
 	s := e.release()
 	e.Status = Idle
 	m.computeModes()
+	snapshot := e.Server
 	go func() {
+		m.report(snapshot)
 		s.close()
 		close(done)
 	}()
@@ -465,6 +474,13 @@ func (m *Manager) Mode(name string) string {
 		return mode
 	}
 	return "router"
+}
+
+// Modes lists the modes of the running servers.
+func (m *Manager) Modes() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.modes)
 }
 
 // DirectTools lists the tools the model sees without the router.

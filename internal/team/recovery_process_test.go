@@ -121,6 +121,13 @@ func runRecoveryProcess(t *testing.T, root string, home config.Home, id string) 
 		t.Fatalf("resume: status=%s confirms=%d edits=%v reviews=%d", r.Status(), confirms, edits, reviews)
 	}
 	checkSnapshot(t, before, recoverySnapshot(t, patch))
+	// A preserved patch must also reach the merged tree alongside the new edits.
+	for _, name := range workers {
+		got, err := os.ReadFile(filepath.Join(dir, "merged", name))
+		if err != nil || string(got) != name+"\n" {
+			t.Errorf("merged/%s: got %q, err=%v", name, got, err)
+		}
+	}
 	if _, err := cleanBase(ctx, root, r.state.Base); err != nil {
 		t.Fatal(err)
 	}

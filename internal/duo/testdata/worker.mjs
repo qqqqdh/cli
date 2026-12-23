@@ -25,15 +25,16 @@ const api={
       config:{ollamaHost:host+'/js/'+i,numCtx:4096,keepAlive:'5m'}})).text));
   }return out;},
   run:async(root,list)=>{const out=[];for(const [i,c] of list.entries()){
-    const cwd=path.join(root,String(i)),calls=[],stages=[];edit(cwd,c.files);
+    const cwd=path.join(root,String(i)),calls=[],stages=[],stopper=new AbortController();edit(cwd,c.files);
     const run=async(provider,o)=>{
       const step=c.steps[calls.length]??{edits:[],text:'DUO_STATUS: OK'};
       calls.push([provider,o.prompt,o.access,o.model??'',o.role,o.review,o.observed,o.allowSatisfied,o.collectAssignments,o.allowedFiles??null,o.timeoutMs,o.cwd===cwd]);
       edit(cwd,step.edits);
+      if(step.stop)stopper.abort(Error(step.stop));
       if(step.fail)throw Error(step.fail);
       return {text:step.text};
     };
-    out.push([...await attempt(()=>D.runDuo(c.name,c.input,{cwd,config:c.config,run,progress:async(l,n)=>{stages.push([l,n]);}})),calls,stages]);
+    out.push([...await attempt(()=>D.runDuo(c.name,c.input,{cwd,signal:stopper.signal,config:c.config,run,progress:async(l,n)=>{stages.push([l,n]);}})),calls,stages]);
   }return out;},
 };
 let input='';for await(const part of process.stdin.setEncoding('utf8'))input+=part;

@@ -89,6 +89,66 @@ func checkBlocked(t *testing.T, root, id string, home config.Home, reason string
 	}})
 }
 
+func TestResumeRechecksAfterConfirmation(t *testing.T) {
+	for _, change := range []string{"original", "patch", "state", "inbox", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			root, plan, opt := setupTeam(t)
+			plan["codex"] = Task{"second", []string{"claude"}}
+			plan["antigravity"] = Task{"last", []string{"codex"}}
+			opt.Launch = func(_ context.Context, name string, req provider.Request) (provider.Result, error) {
+				if name != "claude" {
+					return provider.Result{}, errors.New("stopped")
+				}
+				return provider.Result{Text: "TEAM_OK"}, os.WriteFile(filepath.Join(req.Dir, name), []byte("first\n"), 0600)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r, err := Start(ctx, root, plan, opt)
+			if err == nil || r == nil || r.Status() != "중단" {
+				t.Fatal(err)
+			}
+			id := filepath.Base(r.Dir())
+			var before map[string]recoveryFile
+			opt.Confirm = func(string, string) bool {
+				switch change {
+				case "original":
+					put(t, root, "base.txt", "user edit\n")
+				case "patch":
+					// A replacement patch can still agree with the Git index.
+					put(t, r.path("claude"), "claude", "changed\n")
+					diff, err := r.patch(ctx, "claude")
+					if err != nil {
+						t.Fatal(err)
+					}
+					put(t, r.Dir(), "claude.patch", diff)
+				case "state":
+					// Even a different, internally consistent plan is stale.
+					data, err := os.ReadFile(r.path("state.json"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					put(t, r.Dir(), "state.json", strings.ReplaceAll(string(data), "second", "reassigned"))
+				case "inbox":
+					put(t, r.path("codex"), ".ollacode-"+id+".inbox", strings.Repeat("x", inboxLimit+1))
+				case "cancel":
+					cancel()
+				}
+				before = recoverySnapshot(t, root, string(opt.Home))
+				return true
+			}
+			opt.Launch = func(context.Context, string, provider.Request) (provider.Result, error) {
+				t.Error("launched after confirmation became stale")
+				return provider.Result{}, errors.New("unexpected launch")
+			}
+			_, err = Resume(ctx, root, id, opt)
+			if before == nil || err == nil || change == "cancel" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("confirmed=%t err=%v", before != nil, err)
+			}
+			checkSnapshot(t, before, recoverySnapshot(t, root, string(opt.Home)))
+		})
+	}
+}
+
 func TestInspectRecovery(t *testing.T) {
 	root, plan, opt := setupTeam(t)
 	opt.Launch = func(context.Context, string, provider.Request) (provider.Result, error) {

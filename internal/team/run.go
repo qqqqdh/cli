@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -186,8 +188,20 @@ func (r *Run) Retry(ctx context.Context) error {
 	if r.state.Status != "중단" {
 		return errors.New("중단된 작업만 재시도할 수 있습니다")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !r.opt.Confirm("미완료 작업 재시도", r.dir) {
 		return context.Canceled
+	}
+	// Confirmation can outlive the stopped run. Revalidate before execute
+	// overwrites state.json, even if the replacement is itself resumable.
+	current, err := loadStopped(ctx, r.root, filepath.Base(r.dir), r.opt.Home)
+	if err != nil {
+		return err
+	}
+	if current.root != r.root || current.dir != r.dir || !reflect.DeepEqual(current.state, r.state) || !maps.Equal(current.patches, r.patches) {
+		return errors.New("중단 기록 또는 패치가 변경되었습니다. 복구 상태를 다시 확인하세요.")
 	}
 	return r.execute(ctx)
 }

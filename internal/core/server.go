@@ -352,7 +352,7 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 			pl.label, pl.preview, args = e.Label, e.Preview, e.Args
 		}
 		var call mcpCall
-		var callArgs *jscompat.Value
+		var callArgs, callCfg *jscompat.Value
 		if p.Tool == "mcp" {
 			var err error
 			if call, callArgs, err = parseCall(p.Args); err != nil {
@@ -360,8 +360,13 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 			}
 			req, pl.label = call.request()
 			known, pl.mcp, pl.preview = true, true, string(call.Arguments)
-			// Labels can be ambiguous (a__b + c, a + b__c), so the key has both names.
-			args, _ = json.Marshal(call)
+			// Labels can be ambiguous (a__b + c, a + b__c), so the key has both names. It
+			// also has the definition: "always" does not cover another server of that name.
+			callCfg = s.serverConfig(call.Server)
+			args, _ = json.Marshal(struct {
+				mcpCall
+				Config json.RawMessage `json:"config"`
+			}{call, callCfg.Bytes()})
 		}
 		if !known {
 			return deny("policy", errors.New("코어가 지원하지 않는 도구 "+p.Tool)), nil
@@ -406,7 +411,7 @@ func (s *Server) plan(raw json.RawMessage) (any, error) {
 		if p.Tool == "external" {
 			pl.do = func(context.Context) (tools.Output, error) { return tools.Output{}, nil }
 		} else if pl.mcp {
-			pl.do = func(ctx context.Context) (tools.Output, error) { return s.callMCP(ctx, call, callArgs) }
+			pl.do = func(ctx context.Context) (tools.Output, error) { return s.callMCP(ctx, call, callCfg, callArgs) }
 		} else {
 			ready, err := tools.Prepare(p.Tool, p.Cwd, p.Args, p.Fast)
 			var ae *tools.ArgError

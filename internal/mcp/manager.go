@@ -173,10 +173,15 @@ func (m *Manager) report(s Server) {
 
 // Ensure starts the server if needed and returns once it is connected. Starting goes
 // on for other callers when ctx ends.
-func (m *Manager) Ensure(ctx context.Context, name string) error {
+func (m *Manager) Ensure(ctx context.Context, name string) error { return m.ensure(ctx, name, nil) }
+
+func (m *Manager) ensure(ctx context.Context, name string, only *jscompat.Value) error {
 	m.mu.Lock()
 	e := m.servers[name]
 	switch {
+	case only != nil && (e == nil || e.Config != only):
+		m.mu.Unlock()
+		return ErrReplaced
 	case e == nil:
 		m.mu.Unlock()
 		return fmt.Errorf("MCP 서버 '%s'가 설정되어 있지 않습니다.", name)
@@ -349,11 +354,24 @@ func (m *Manager) Close() {
 
 // Call runs a tool. progress may be nil. The deadline moves with every progress report.
 func (m *Manager) Call(ctx context.Context, server, tool string, args *jscompat.Value, progress func(Progress)) (Result, error) {
-	if err := m.Ensure(ctx, server); err != nil {
+	return m.CallOnly(ctx, server, nil, tool, args, progress)
+}
+
+// ErrReplaced means that the server a call was meant for is registered differently now.
+var ErrReplaced = errors.New("MCP 서버 설정이 바뀌었습니다")
+
+// CallOnly is Call for the registration that has this Config, compared by identity. If
+// the server was registered again or removed, it returns ErrReplaced and calls nothing.
+func (m *Manager) CallOnly(ctx context.Context, server string, only *jscompat.Value, tool string, args *jscompat.Value, progress func(Progress)) (Result, error) {
+	if err := m.ensure(ctx, server, only); err != nil {
 		return Result{}, err
 	}
 	m.mu.Lock()
 	e := m.servers[server]
+	if only != nil && (e == nil || e.Config != only) {
+		m.mu.Unlock()
+		return Result{}, ErrReplaced
+	}
 	if e == nil || e.session == nil {
 		m.mu.Unlock()
 		return Result{}, fmt.Errorf("MCP 서버 '%s'의 연결이 끊겼습니다.", server)

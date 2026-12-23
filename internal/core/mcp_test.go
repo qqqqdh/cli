@@ -200,3 +200,35 @@ func TestResetEndsMCPQuestion(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// A plan and a remembered approval belong to the definition that was there at the time.
+func TestMCPApprovalEndsWithTheDefinition(t *testing.T) {
+	for _, direct := range []bool{true, false} {
+		b := open(t)
+		log := b.register()
+		c := call("t")
+		c["direct"] = direct
+		always := func() map[string]any { return map[string]any{"allow": true, "always": true} }
+		if m := b.run("s", b.plan("s", "mcp", c, "ask"), always); m["error"] != nil {
+			t.Fatal(m)
+		}
+		// The same definition again keeps the approval, but not a plan made before.
+		for _, flags := range [][]string{nil, {"silent"}} {
+			p := b.plan("s", "mcp", c, "auto")
+			b.register(flags...)
+			if m := b.run("s", p, nil); !failed(m, codePlan) {
+				t.Fatal(m)
+			}
+		}
+		if p := b.plan("s", "mcp", c, "ask"); p["decision"] != "ask" {
+			t.Fatal(p)
+		}
+		b.register()
+		if p := b.plan("s", "mcp", c, "ask"); p["decision"] != "allow" {
+			t.Fatal(p)
+		}
+		if s := logged(log); strings.Count(s, "call") != 1 || strings.Count(s, "start") != 1 {
+			t.Fatal(s) // one call, and no refused plan started a server
+		}
+	}
+}

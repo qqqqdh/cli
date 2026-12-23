@@ -160,3 +160,19 @@ test('unreadable arguments are an error for the model, not the end of the turn',
   assert.equal((await f.run(...routed('lookup','{"q":1}'))).isError,false);
   assert.deepEqual(f.calls(),['call lookup {"q":1}']);
 });
+test('a server that is replaced while the question is open is not called',async t=>{
+  for(const [name,args] of [['mcp__s__lookup',{}],routed('lookup')]){
+    let f;const other=path.join(home,'other'+ ++count);
+    f=setup(t,{answers:[async()=>{
+      f.mcp.register('s',{...f.def,args:[f.def.args[0],other]});await f.mcp.sync();
+      return {allow:true,always:true};
+    },{allow:false}]});
+    await f.ready;await f.mcp.ensure('s');
+    const r=await f.run(name,args);
+    assert.ok(r.isError);assert.match(r.text,/설정이 바뀌어 호출하지 않았습니다/);
+    assert.deepEqual([f.calls(),fs.existsSync(other)],[[],false]);
+    await f.mcp.ensure('s');
+    assert.match((await f.run(name,args)).text,/denied/); // asked again
+    assert.equal(f.asked.length,2);
+  }
+});

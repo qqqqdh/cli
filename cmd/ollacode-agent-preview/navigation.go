@@ -62,6 +62,8 @@ func (m *chat) pageLines() []string {
 				rows = ui.WrapWords("/changes\n최근 편집 한 건 보기 · 읽기 전용", w)
 			case "model":
 				rows = ui.WrapWords("/model [설치된 이름]\n로컬 Ollama만 지원 · ↑↓ 선택 · Enter 적용 · 현재 실행에만 적용", w)
+			case "budget", "usage":
+				rows = append(rows, ui.WrapWords("--usage 필요 · 미리보기 전용 사용량 기록 · 예산은 요청마다 초기화", w)...)
 			case "window":
 				rows = append(rows, "/window 2048~2000000 | default · 현재 실행에만 적용")
 			case "bind":

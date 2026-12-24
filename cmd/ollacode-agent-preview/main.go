@@ -119,6 +119,8 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		paths = append(paths, s)
 		return nil
 	})
+	record := flags.Bool("usage", false, "모델명·토큰 수·상태를 미리보기 전용 JSONL에 기록")
+	budget := flags.String("budget", "", "요청별 토큰 예산 · 숫자 또는 off · --usage 필요")
 	turns := flags.Int("max-turns", 30, "최대 응답 라운드")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -129,6 +131,11 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 	invalidMode := *chatMode == (strings.TrimSpace(*prompt) != "") || (*edit != "" || *save || *clip) && !*chatMode
 	if invalidMode || *edit != "" && *read != "" || flags.NArg() != 0 || strings.TrimSpace(*model) == "" || *turns < 1 {
 		flags.Usage()
+		return 1
+	}
+	usage, err := newUsage(home, dir, *record, *budget)
+	if err != nil {
+		fmt.Fprintln(diag, err)
 		return 1
 	}
 	file := *read
@@ -201,7 +208,7 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		return a.RunInput(turn.Context, input)
 	}
 	if *chatMode {
-		m := &chat{ctx: ctx, ask: ask, a: a, editor: ed, media: media}
+		m := &chat{ctx: ctx, ask: ask, a: a, editor: ed, media: media, usage: usage}
 		if *save {
 			h, err := newHistory(home, a)
 			if err != nil {
@@ -213,6 +220,9 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 			if h.warning != nil {
 				m.note += "\n입력 기록 읽기 실패 · " + h.warning.Error()
 			}
+		}
+		if *record {
+			m.note += " · /usage · /budget"
 		}
 		if ed != nil {
 			m.note += " · 편집 승인 · /undo"
@@ -245,7 +255,7 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 			fmt.Fprintln(diag, s)
 		}
 	}
-	stopped, err := ask(&agent.Turn{Context: ctx, Text: *prompt}, emit)
+	stopped, err := usage.ask(ask, &agent.Turn{Context: ctx, Text: *prompt}, emit)
 	if err != nil {
 		fmt.Fprintln(diag, err)
 		return 1

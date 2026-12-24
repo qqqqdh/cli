@@ -36,6 +36,7 @@ type chat struct {
 	nav              navigation
 	bindings         map[string]string
 	history          *history
+	usage            usageLog
 	dialog           *approval
 	preview          []string
 	width, page      int
@@ -112,9 +113,9 @@ func (m *chat) start() tea.Cmd {
 	}
 	m.transcript += "› " + t.Text + "\n"
 	m.note = ""
-	ask, send := m.ask, m.send
+	ask, send, usage := m.ask, m.send, m.usage
 	return func() tea.Msg {
-		stop, err := ask(t, func(kind, s string) {
+		stop, err := usage.ask(ask, t, func(kind, s string) {
 			if t.Context.Err() == nil {
 				send(output{t, kind, s})
 			}

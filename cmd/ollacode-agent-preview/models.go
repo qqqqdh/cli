@@ -24,10 +24,11 @@ type modelJob struct {
 }
 
 type modelResult struct {
-	job     *modelJob
-	names   []string
-	summary *convo.Compacted
-	err     error
+	job      *modelJob
+	names    []string
+	summary  *convo.Compacted
+	warnings []string
+	err      error
 }
 
 func modelCommand(m *chat, name, arg string) (tea.Cmd, error) {
@@ -101,6 +102,7 @@ func modelCommand(m *chat, name, arg string) (tea.Cmd, error) {
 		m.note = "설치 모델 조회 중 · Esc 취소"
 	}
 	m.job = j
+	usage := m.usage
 	return func() tea.Msg {
 		r := modelResult{job: j}
 		if j.ctx.Err() != nil {
@@ -110,7 +112,11 @@ func modelCommand(m *chat, name, arg string) (tea.Cmd, error) {
 			return r
 		}
 		if name == "compact" {
-			r.summary, r.err = a.PreviewCompact(j.ctx, arg)
+			r.err = usage.track(j.ctx, "compact", func(note string) { r.warnings = append(r.warnings, note) }, func(ctx context.Context) error {
+				var err error
+				r.summary, err = a.PreviewCompact(ctx, arg)
+				return err
+			})
 			return r
 		}
 		models, err := a.Ollama.Models(j.ctx)
@@ -193,7 +199,7 @@ func (m *chat) finishModel(r modelResult) {
 	switch {
 	case j.name == "compact":
 		if r.summary == nil {
-			m.note = "요약할 대화가 없습니다."
+			m.note = strings.Join(append(r.warnings, "요약할 대화가 없습니다."), "\n")
 			return
 		}
 		s := r.summary
@@ -202,7 +208,7 @@ func (m *chat) finishModel(r modelResult) {
 			m.note = "저장 실패 · " + err.Error()
 			return
 		}
-		m.panel = &page{title: fmt.Sprintf("요약 완료 · ~%d → ~%d 토큰", s.Before, s.After), lines: strings.Split(s.Summary, "\n")}
+		m.panel = &page{title: fmt.Sprintf("요약 완료 · ~%d → ~%d 토큰", s.Before, s.After), lines: append(r.warnings, strings.Split(s.Summary, "\n")...)}
 	case len(r.names) == 0:
 		m.note = "설치된 Ollama 모델이 없습니다."
 	case j.arg == "":

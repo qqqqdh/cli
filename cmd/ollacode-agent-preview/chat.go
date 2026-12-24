@@ -41,6 +41,7 @@ type chat struct {
 	width, page      int
 	turns            agent.Turns
 	current          *agent.Turn
+	retry            *retryRequest
 	ask              askFunc
 	send             func(tea.Msg)
 	draft            []rune
@@ -98,8 +99,10 @@ func (m *chat) start() tea.Cmd {
 	if t == nil {
 		return nil
 	}
+	m.retry = &retryRequest{text: t.Text}
 	if m.media != nil {
 		m.media.active, m.media.staged = m.media.staged, nil
+		m.retry.images = m.media.active
 	}
 	if m.editor != nil {
 		m.a.Execute = m.editor.executor(t, m.send)
@@ -204,6 +207,14 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.note = "중단됨"
 		}
+		if m.turns.Accepts(v.turn) && v.err == nil && v.stop == "" {
+			m.retry = nil
+		} else if m.retry != nil {
+			if m.note != "" {
+				m.note += " · "
+			}
+			m.note += "/retry 재시도"
+		}
 		m.answer(false)
 		m.turns.Finish(v.turn, v.err != nil || v.stop != "")
 		if m.media != nil {
@@ -285,6 +296,10 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				return m, nil
 			}
+		} else if v.String() == "ctrl+y" && m.panel != nil && m.panel.confirm != nil {
+			confirm := m.panel.confirm
+			m.panel = nil
+			return m, confirm()
 		} else if m.navigationKey(v) {
 			return m, nil
 		}
@@ -296,6 +311,7 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+g":
 			m.manageImages()
 		case "ctrl+x":
+			m.retry = nil
 			if m.media != nil {
 				m.media.staged = nil
 			}

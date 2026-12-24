@@ -205,14 +205,17 @@ func (m *chat) finishModel(r modelResult) {
 		m.panel = &page{title: fmt.Sprintf("요약 완료 · ~%d → ~%d 토큰", s.Before, s.After), lines: strings.Split(s.Summary, "\n")}
 	case len(r.names) == 0:
 		m.note = "설치된 Ollama 모델이 없습니다."
-	case j.name == "models":
+	case j.arg == "":
 		lines := make([]string, len(r.names))
 		for i, n := range r.names {
 			lines[i] = m.modelLabel(n)
 		}
 		m.panel = &page{title: "설치된 Ollama 모델", lines: lines}
-	case j.arg == "":
-		m.panel = &page{title: "로컬 Ollama 모델 선택", pickModel: true, lines: r.names, top: max(0, slices.Index(r.names, m.a.Model))}
+		if j.name == "model" {
+			m.panel.title = "로컬 Ollama 모델 선택"
+			m.panel.top = max(0, slices.Index(r.names, m.a.Model))
+			m.panel.pick = func(i int) { m.chooseModel(r.names[i]) }
+		}
 	case slices.Contains(r.names, j.arg):
 		m.chooseModel(j.arg)
 	default:
@@ -225,19 +228,4 @@ func (m *chat) modelLabel(name string) string {
 		return "● " + name + " (현재)"
 	}
 	return "  " + name
-}
-
-func (m *chat) modelView() tea.View {
-	p, n := m.panel, m.pageSize()
-	first := max(0, min(p.top-n/2, len(p.lines)-n))
-	rows := []string{p.title}
-	for i := first; i < min(first+n, len(p.lines)); i++ {
-		mark := "  "
-		if i == p.top {
-			mark = "› "
-		}
-		rows = append(rows, mark+m.modelLabel(p.lines[i]))
-	}
-	rows = append(rows, fmt.Sprintf("↑↓ 선택 · Enter 적용 · Esc 취소 · %d/%d", p.top+1, len(p.lines)))
-	return m.renderLines(rows)
 }

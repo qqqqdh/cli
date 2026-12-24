@@ -14,7 +14,9 @@ import (
 type page struct {
 	title, topic string
 	help         bool
-	pickModel    bool
+	pick         func(int)
+	confirm      func() tea.Cmd
+	confirmLabel string
 	filter       string
 	change       *editor
 	lines        []string
@@ -46,6 +48,12 @@ func (m *chat) pageLines() []string {
 			switch c.name {
 			case "resume", "recover", "sessions":
 				rows = append(rows, "--save · /sessions · /resume ID · /recover 번호")
+			case "archive":
+				rows = append(rows, ui.WrapWords("--save · Enter 보기 · Ctrl+Y 새 대화로 복사", w)...)
+			case "fork":
+				rows = append(rows, "--save · /fork [이름]")
+			case "retry":
+				rows = append(rows, ui.WrapWords("Ctrl+Y 재시도 · Enter 또는 Esc 취소", w)...)
 			case "image":
 				rows = append(rows, "--mentions · /image 경로", "--clipboard · /image")
 			case "undo":
@@ -69,8 +77,8 @@ func (m *chat) pageLines() []string {
 	return rows
 }
 func (m *chat) pageView() tea.View {
-	if m.panel.pickModel {
-		return m.modelView()
+	if m.panel.pick != nil {
+		return m.pickerView()
 	}
 	rows := m.pageLines()
 	n := m.pageSize()
@@ -82,9 +90,28 @@ func (m *chat) pageView() tea.View {
 	}
 	out := []string{title}
 	out = append(out, rows[top:end]...)
-	out = append(out, fmt.Sprintf("Esc 닫기 · %d/%d · PgUp/PgDn", end, len(rows)))
+	if m.panel.confirm != nil {
+		out = append(out, "Ctrl+Y "+m.panel.confirmLabel+" · Esc 닫기 · PgUp/PgDn")
+	} else {
+		out = append(out, fmt.Sprintf("Esc 닫기 · %d/%d · PgUp/PgDn", end, len(rows)))
+	}
 	return m.renderLines(out)
 }
+func (m *chat) pickerView() tea.View {
+	p, n := m.panel, m.pageSize()
+	first := max(0, min(p.top-n/2, len(p.lines)-n))
+	rows := []string{p.title}
+	for i := first; i < min(first+n, len(p.lines)); i++ {
+		mark := "  "
+		if i == p.top {
+			mark = "› "
+		}
+		rows = append(rows, mark+p.lines[i])
+	}
+	rows = append(rows, fmt.Sprintf("↑↓ 선택 · Enter 확인 · Esc 취소 · %d/%d", p.top+1, len(p.lines)))
+	return m.renderLines(rows)
+}
+
 func (m *chat) renderLines(lines []string) tea.View {
 	for i, s := range lines {
 		lines[i] = ui.Fit(clean(s), m.cols())
@@ -92,10 +119,10 @@ func (m *chat) renderLines(lines []string) tea.View {
 	return tea.NewView(strings.Join(lines, "\n"))
 }
 func (m *chat) pageKey(k string) bool {
-	if k == "enter" && m.panel.pickModel {
-		name := m.panel.lines[m.panel.top]
+	if k == "enter" && m.panel.pick != nil {
+		p := m.panel
 		m.panel = nil
-		m.chooseModel(name)
+		p.pick(p.top)
 		return true
 	}
 	if k == "esc" || k == "enter" || k == "q" || k == "ctrl+c" {
@@ -108,7 +135,7 @@ func (m *chat) pageKey(k string) bool {
 	}
 	p, n := m.panel, m.pageSize()
 	var last int
-	if p.pickModel {
+	if p.pick != nil {
 		last = len(p.lines) - 1
 	} else {
 		last = max(0, len(m.pageLines())-n)

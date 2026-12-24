@@ -41,12 +41,17 @@ func (m *chat) save() error {
 	if h == nil {
 		return nil
 	}
-	_ = h.doc.Doc.Set("provider", "ollama")
-	_ = h.doc.Doc.Set("messages", jscompat.NewArray(m.a.Messages...))
-	_ = h.doc.Doc.Set("checkpoint", m.a.Checkpoint)
-	err := h.store.Save(h.doc)
+	err := h.persist(h.doc, m.a.Messages, m.a.Checkpoint)
 	h.dirty = err != nil
 	return err
+}
+
+// A new branch must be saved before it becomes the recovery target.
+func (h *history) persist(doc session.Session, messages []convo.Message, point *convo.Checkpoint) error {
+	_ = doc.Doc.Set("provider", "ollama")
+	_ = doc.Doc.Set("messages", jscompat.NewArray(messages...))
+	_ = doc.Doc.Set("checkpoint", point)
+	return h.store.Save(doc)
 }
 
 // Journal the request before handing it to the worker. Never erase the last
@@ -94,26 +99,10 @@ func (m *chat) local(text string) error {
 		for _, s := range h.store.List(m.a.Dir, 30) {
 			m.note += fmt.Sprintf("\n%s · %s", s.ID(), jscompat.OneLine(s.Title(), 80))
 		}
-	case "/resume":
-		if len(m.turns.Items) != 0 {
-			return errors.New("예약을 먼저 처리하세요.")
-		}
-		for _, s := range h.store.List(m.a.Dir, 30) {
-			if arg != s.ID() {
-				continue
-			}
-			m.a.Messages = append([]convo.Message{m.a.Messages[0]}, s.Messages()...)
-			m.a.Checkpoint = convo.ReadCheckpoint(m.a.Messages, s.Doc.Get("checkpoint"))
-			h.doc = session.New(m.a.Dir, m.a.Model)
-			if m.editor != nil {
-				m.editor.clear()
-			}
-			m.transcript = session.Markdown(s.Messages())
-			m.reviewing = false
-			m.note = "새 대화로 재개 · " + arg
-			return nil
-		}
-		return errors.New("/sessions에서 대화 ID를 확인하세요.")
+	case "/fork":
+		return m.fork(arg)
+	case "/resume", "/archive":
+		return m.pickSession(cmd == "/archive", arg)
 	case "/recover":
 		if arg == "" {
 			records, err := h.rec.List()

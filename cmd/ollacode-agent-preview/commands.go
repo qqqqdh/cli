@@ -31,7 +31,7 @@ func (m *chat) dispatch(text string) (tea.Cmd, error) {
 	}
 	if arg != "" {
 		switch name {
-		case "exit", "clear", "undo", "sessions", "attachments":
+		case "exit", "clear", "undo", "sessions", "attachments", "archive", "retry":
 			return nil, fmt.Errorf("사용법 · /%s", name)
 		}
 	}
@@ -39,11 +39,13 @@ func (m *chat) dispatch(text string) (tea.Cmd, error) {
 }
 
 func localCommand(m *chat, name, arg string) (tea.Cmd, error) {
-	if m.media != nil && len(m.media.staged) > 0 && arg != "" && (name == "recover" || name == "resume") {
+	if m.media != nil && len(m.media.staged) > 0 && arg != "" && name == "recover" {
 		return nil, errors.New("대화 전환 전에 Ctrl+G로 대기 이미지를 제거하세요.")
 	}
-	if name == "resume" && arg == "" {
-		name = "sessions"
+	if name == "resume" || name == "archive" || name == "fork" {
+		if err := m.canSwitch(); err != nil {
+			return nil, err
+		}
 	}
 	return nil, m.local(jscompat.Trim("/" + name + " " + arg))
 }
@@ -68,8 +70,8 @@ func exitCommand(m *chat, _, _ string) (tea.Cmd, error) {
 }
 
 func clearCommand(m *chat, _, _ string) (tea.Cmd, error) {
-	if m.current != nil || len(m.turns.Items) > 0 || m.media != nil && len(m.media.staged) > 0 {
-		return nil, errors.New("요청·예약·첨부를 먼저 처리하세요.")
+	if err := m.canSwitch(); err != nil {
+		return nil, err
 	}
 	if m.history != nil {
 		if m.history.dirty {
@@ -78,16 +80,13 @@ func clearCommand(m *chat, _, _ string) (tea.Cmd, error) {
 			}
 		}
 		m.history.doc = session.New(m.a.Dir, m.a.Model)
-		m.history.listed = nil
 	}
 	if m.a != nil {
 		m.a.Messages = slices.Clone(m.a.Messages[:1])
 		m.a.Checkpoint = nil
 	}
-	if m.editor != nil {
-		m.editor.clear()
-	}
-	m.transcript, m.reviewing, m.top = "", false, 0
+	m.resetBranch()
+	m.transcript = ""
 	m.note = "새 대화를 시작합니다."
 	return nil, nil
 }

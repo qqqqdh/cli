@@ -13,6 +13,7 @@ const project=process.cwd(),real=process.stdout.write.bind(process.stdout),out=[
 const tree=dir=>Object.fromEntries(fs.readdirSync(dir,{recursive:true}).map(f=>[f.replaceAll('\\','/'),path.join(dir,f)])
   .filter(([,p])=>fs.lstatSync(p).isFile()).map(([f,p])=>[f,createHash('sha256').update(fs.readFileSync(p)).digest('hex')]).sort());
 for(const s of scenarios.filter((_,i)=>i%shards===+shard)){
+  real(s.name+'\n');
   const cwd=path.join(project,'case');
   try{fs.chmodSync(path.join(cwd,'a.txt'),0o666);}catch{} // 읽기 전용 시나리오의 뒷정리
   fs.rmSync(cwd,{recursive:true,force:true});fs.mkdirSync(cwd);

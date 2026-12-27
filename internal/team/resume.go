@@ -74,7 +74,12 @@ func Open(ctx context.Context, root, id string, opt Options, previous *Run) (*Ru
 		return nil, nil, err
 	}
 	defer dir.Close()
-	r := &Run{dir: dir.Name(), root: root, opt: opt, patches: map[string]string{}}
+	// Git reports physical paths even if the temporary home starts with /var.
+	physical, err := filepath.EvalSymlinks(dir.Name())
+	if err != nil {
+		return nil, nil, err
+	}
+	r := &Run{dir: physical, root: root, opt: opt, patches: map[string]string{}}
 	lock, err := r.lock()
 	if err != nil {
 		return nil, nil, err

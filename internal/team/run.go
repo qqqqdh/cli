@@ -190,6 +190,13 @@ func Start(ctx context.Context, root string, plan Plan, opt Options) (*Run, erro
 	if err = os.MkdirAll(store, 0700); err != nil {
 		return nil, err
 	}
+	store, err = filepath.EvalSymlinks(store)
+	if err != nil {
+		return nil, err
+	}
+	if rel, err := filepath.Rel(root, store); err == nil && filepath.IsLocal(rel) {
+		return nil, errors.New("팀 저장소는 프로젝트 밖에 있어야 합니다")
+	}
 	dir := filepath.Join(store, atomicfile.UUID()[:12])
 	if err = os.Mkdir(dir, 0700); err != nil {
 		return nil, err

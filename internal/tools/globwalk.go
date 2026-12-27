@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -111,8 +112,11 @@ func (w *globWalk) stat(p string) *globEntry {
 	return &globEntry{path.Base(p), info.IsDir()}
 }
 
-// readNames keeps the order the system reports, as Node does. os.ReadDir would sort.
+// libuv sorts Unix directory entries by name and uses native order on Windows.
 func readNames(dir string) ([]fs.DirEntry, error) {
+	if runtime.GOOS != "windows" {
+		return os.ReadDir(dir)
+	}
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil, err

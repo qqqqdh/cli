@@ -12,6 +12,7 @@ import (
 	"iter"
 	"math"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -202,6 +203,9 @@ func convert(err error, op, path string) error {
 	var pe *fs.PathError
 	if path == "" && errors.As(err, &pe) {
 		path = pe.Path
+	}
+	if runtime.GOOS != "windows" && errors.Is(err, syscall.EACCES) {
+		return &Error{"EACCES", fmt.Sprintf("EACCES: permission denied, %s '%s'", op, path)}
 	}
 	for _, m := range []struct {
 		is         error

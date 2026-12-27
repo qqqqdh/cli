@@ -41,6 +41,7 @@ for(const s of scenarios.filter((_,i)=>i%shards===+shard)){
   out.push({name:s.name,results,confirms,screen,files,undone:tree(cwd)});
 }
 const text=JSON.stringify(out);
-fs.writeFileSync(path.join(project,'result.json'),[['<CWD>',path.join(project,'case')],['<PROJECT>',project],['<HOME>',process.env.HOME]].reduce((t,[name,p])=>cwdForms(p).reduce((t,f)=>t.replaceAll(f,name),t),text));
+// The screen may truncate the home path after the isolated js/go directory.
+fs.writeFileSync(path.join(project,'result.json'),[['<CWD>',path.join(project,'case')],['<PROJECT>',project],['<HOME>',process.env.HOME],['<BOX>',path.dirname(project)]].reduce((t,[name,p])=>cwdForms(p).reduce((t,f)=>t.replaceAll(f,name),t),text));
 function cwdForms(p){return [JSON.stringify(p).slice(1,-1),p.replaceAll('\\','/')];}
 process.exit(0);

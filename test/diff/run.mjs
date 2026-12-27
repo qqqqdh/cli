@@ -21,14 +21,15 @@ try{
   const trees={js:base,go:root};
   const box=(kind,name)=>{const d=path.join(tmp,name,kind),home=path.join(d,'home'),cwd=path.join(d,'project');fs.mkdirSync(home,{recursive:true});fs.mkdirSync(cwd);
     const env={HOME:home,USERPROFILE:home,NO_COLOR:'1'};for(const k of ['PATH','PATHEXT','SystemRoot','ComSpec','TEMP','TMP','LANG'])if(process.env[k])env[k]=process.env[k];return {home,cwd,env};};
-  const run=(kind,args,b,input='')=>new Promise((ok,no)=>{
+  const run=(kind,args,b,input='',timeout=90000)=>new Promise((ok,no)=>{
     const c=spawn(process.execPath,args,{cwd:b.cwd,env:b.env,windowsHide:true});let out='',err='';
     c.stdout.on('data',x=>out+=x);c.stderr.on('data',x=>err+=x);c.on('error',no);
-    const t=setTimeout(()=>c.kill(),90000);c.on('close',code=>{clearTimeout(t);ok({code,out,err});});c.stdin.on('error',()=>{});c.stdin.end(input);});
+    const t=setTimeout(()=>c.kill(),timeout);c.on('close',(code,signal)=>{clearTimeout(t);if(signal)err+=' '+signal+(c.killed?' timeout '+timeout+'ms':'');ok({code,out,err});});c.stdin.on('error',()=>{});c.stdin.end(input);});
   const here=path.join(root,'test','diff');
   // 시나리오를 조각으로 나눠 동시에 실행하고 원래 순서로 합칩니다.
   const shards=Math.max(1,Math.min(4,os.availableParallelism()>>1));
-  const part=async(kind,i)=>{const b=box(kind,'tools-'+i);const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs'),String(i),String(shards)],b);
+  // Smaller runners process more cases per worker. Keep the same budget per case.
+  const part=async(kind,i)=>{const b=box(kind,'tools-'+i);const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs'),String(i),String(shards)],b,'',360000/shards);
     assert.equal(r.code,0,kind+' 조각 '+i+' '+r.err.slice(-1500)+r.out.slice(-500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
   const tool=async kind=>{const parts=await Promise.all(Array.from({length:shards},(_,i)=>part(kind,i)));
     return Array.from({length:parts.reduce((n,p)=>n+p.length,0)},(_,i)=>parts[i%shards][Math.floor(i/shards)]);};

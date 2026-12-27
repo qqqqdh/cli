@@ -110,7 +110,16 @@ export class Core{
 
   async plan(tool,args,{cwd,fast=false,runId=randomUUID(),session=this.session,provider,mode,restricted}){
     await this.start();
-    return {runId,session,...await this.request('tool.plan',{sessionId:session,runId,cwd,tool,args,fast,provider,mode,restricted},30000)};
+    const plan={runId,session,...await this.request('tool.plan',{sessionId:session,runId,cwd,tool,args,fast,provider,mode,restricted},30000)};
+    // Node 22 rejects scoped modifiers that the standalone Go CLI supports.
+    if(tool==='grep' && plan.decision!=='deny'){
+      try{new RegExp(args.pattern,args.ignore_case?'i':'');}
+      catch(e){
+        await this.cancel(runId);
+        return {runId,session,decision:'deny',stage:'target',reason:e.message};
+      }
+    }
+    return plan;
   }
   run(planId,timeout=0,session=this.session){return this.request('tool.run',{sessionId:session,planId},timeout);}
   cancel(runId){return this.request('cancel',{runId},5000);}

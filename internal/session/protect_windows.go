@@ -3,12 +3,11 @@ package session
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
-	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -40,31 +39,21 @@ func dpapi(proc *syscall.LazyProc, b []byte) ([]byte, error) {
 	return append([]byte{}, unsafe.Slice(out.data, out.size)...), nil
 }
 
-// restrict limits the directory to the current user and SYSTEM, with the same
-// icacls call as 2.0.22.
+// Replace the DACL rather than retaining explicit grants on the directory.
 func restrict(dir string) error {
-	token, err := syscall.OpenCurrentProcessToken()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
 	}
-	defer token.Close()
-	user, err := token.GetTokenUser()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
 	if err != nil {
 		return err
 	}
-	sid, err := user.User.Sid.String()
+	acl, _, err := sd.DACL()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe"), dir,
-		"/inheritance:r", "/grant:r", "*"+sid+":(OI)(CI)F", "*S-1-5-18:(OI)(CI)F")
-	hideWindow(cmd)
-	stop := time.AfterFunc(8*time.Second, func() { _ = cmd.Process.Kill() })
-	defer stop.Stop()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("폴더 권한 설정 실패: %w: %s", err, out)
-	}
-	return nil
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
 
 func alive(pid int) bool {

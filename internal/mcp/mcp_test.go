@@ -450,7 +450,8 @@ func TestServersMatch(t *testing.T) {
 	want := js(t, home, map[string]any{"servers": servers, "texts": texts, "queries": queries, "refs": refs, "connect": connect, "calls": calls})
 
 	run := func(t *testing.T, dir string, before *jscompat.Value) {
-		m := manager(t, Options{CacheDir: dir})
+		m := New(Options{CacheDir: dir})
+		defer m.Close() // Wait for catalog writers before replacing the cache.
 		m.RegisterAll(short(t), servers)
 		same(t, "연결 전", state(m, texts, queries, refs), before)
 		for _, name := range connect {
@@ -505,7 +506,9 @@ func TestServersMatch(t *testing.T) {
 	fresh.RegisterAll(short(t), servers)
 	afterRestart := state(fresh, texts, queries, refs)
 	run(t, stored, afterRestart)
-	os.RemoveAll(stored)
+	if err := os.RemoveAll(stored); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.CopyFS(stored, os.DirFS(mine)); err != nil {
 		t.Fatal(err)
 	}
@@ -765,10 +768,26 @@ func TestIdleAndReplacedServers(t *testing.T) {
 	if len(m.Known()) != 1 || len(m.DirectTools()) != 0 {
 		t.Fatal("도구 목록이 사라졌거나 직접 도구가 남았습니다")
 	}
+	// Hold the next connection until replacement, even on very fast runners.
+	release := make(chan struct{})
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		http.Error(w, "replaced", http.StatusServiceUnavailable)
+	}))
+	defer web.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	m.Register("s", value(t, map[string]any{"url": web.URL}))
 	failed := make(chan error, 1)
 	go func() { failed <- m.Ensure(t.Context(), "s") }()
 	eventually(t, "연결을 시작하지 않았습니다", func() bool { return len(m.Pending()) == 1 })
 	m.Register("s", stdio(t, "noisy"))
+	close(release)
 	if err := <-failed; err == nil {
 		t.Fatal("바뀐 설정으로 연결된 것처럼 알렸습니다")
 	}

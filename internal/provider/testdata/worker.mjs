@@ -35,7 +35,7 @@ const api={
     out.push([...await attempt(()=>C.chooseModel(editor,provider,current||undefined,effort||undefined,load,quick||undefined)),asked]);
   }return out;},
   chat:async(vars,list)=>{env(vars);const out=[];for(const c of list){
-    env({FAKE_CASE:JSON.stringify(c)});
+    env({FAKE_CASE:JSON.stringify({...c,prompt:undefined})});
     out.push(await attempt(async()=>{
       if(c.access)return P.runCli(c.provider,{prompt:c.prompt,access:c.access,cwd:process.cwd(),model:c.model,effort:c.effort,signal:hung(c.cancel)});
       for await(const m of P.cliChat(c.provider,{messages:[{role:'user',content:'안녕'}],tools:[{function:{name:'read_file'}}],model:c.model,effort:c.effort,

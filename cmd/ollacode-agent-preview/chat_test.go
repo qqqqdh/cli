@@ -9,7 +9,24 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/qqqqdh/ollacode/internal/agent"
+	ui "github.com/qqqqdh/ollacode/internal/ui/text"
 )
+
+func TestChatNarrowHints(t *testing.T) {
+	m := &chat{ctx: t.Context()}
+	for _, width := range []int{104, 60, 40, 104} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 22})
+		view := m.View().Content
+		if !strings.Contains(view, "Ctrl+D") {
+			t.Fatal(view)
+		}
+		for line := range strings.SplitSeq(view, "\n") {
+			if ui.Width(line) >= width {
+				t.Fatal(width, line)
+			}
+		}
+	}
+}
 
 func TestChatEventLoop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)

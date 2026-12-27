@@ -209,6 +209,8 @@ func (w *workspace) observe(list []*jscompat.Value) (text string, unreadable boo
 		var system syscall.Errno
 		if errors.Is(err, fs.ErrNotExist) {
 			code = "ENOENT"
+		} else if errors.Is(err, syscall.ENOTDIR) {
+			code = "ENOTDIR"
 		} else if errors.Is(err, fs.ErrPermission) {
 			code = "EACCES"
 		} else if errors.As(err, &system) { // the full message contains absolute paths

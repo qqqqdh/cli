@@ -1,0 +1,48 @@
+# Go 독립판 시험 설치
+
+격리한 사용자 홈에서만 시험한다. 기존 npm 설치, PATH, 자동 시작 설정을 바꾸지 않는다. `update status`와 `update check --base-version`은 기존 업데이트 채널 조회용이다.
+
+## 시험 배포물
+
+배포 폴더에 `ollacode.exe`(Unix는 `ollacode`), `manifest.json`, `manifest.sig`를 둔다. 예를 들어 Windows amd64 시험판은 다음처럼 빌드한다.
+
+```powershell
+go build -ldflags "-X main.version=3.0.0" -o v3/ollacode.exe ./cmd/ollacode-agent-preview
+```
+
+manifest에 문자열 필드 `version`, `os`, `arch`, `sha256`을 넣는다. 버전은 실행 파일과 같은 숫자 세 자리 형식(예: 3.0.0), 플랫폼은 GOOS와 GOARCH, 해시는 파일 전체의 SHA-256 소문자 16진수다. manifest 원본 바이트에 Ed25519 서명 후 표준 base64로 저장한다. 최초 설치용 PKIX PEM 공개키는 별도의 신뢰할 수 있는 경로에서 확인한다. 배포물 안의 키를 그대로 신뢰하면 서명 검증으로 출처를 보장할 수 없다.
+
+## 실행 순서
+
+설치 폴더 밖에 신뢰하는 Go 미리보기 실행 파일을 보관한다. 대상 프로젝트에서 실행 중인 대화와 큐 워커를 종료한 뒤 이 외부 파일로 실행한다. 현재 프로젝트의 유휴 서비스는 실행 중인 상태로 둘 수 있다.
+
+기존 npm 2.0.22 사용자는 첫 설치 시 아래 명령을 사용한다. 마지막 인수는 기존 패키지의 package.json이 들어 있는 폴더다. npm 전역 설치 경로는 시스템마다 다르다.
+
+```powershell
+./dist/ollacode-agent-preview.exe update migrate ./v3 ./trusted.pem ./node_modules/ollama-agent-cli
+```
+
+기존 설치 폴더의 패키지 이름과 버전, 실행 스크립트가 있는지 검사한다. 기존 스크립트는 실행하지 않는다. 같은 사용자 홈에서 설정과 현재 프로젝트의 세션·예약을 읽고 읽을 수 있는 세션 수와 복구 가능한 예약 기록 수를 표시한다. 예약을 자동 실행하지 않는다. 기존 npm 명령, PATH, 로그인 자동 시작 항목은 유지된다. 전환 후에는 새 실행 파일의 절대 경로를 사용한다. 예를 들어 Windows에서는 `& "$env:USERPROFILE/.ollacode/native-preview/ollacode.exe" --version`으로 확인한다.
+
+신규 사용자는 아래 첫 줄로 설치한다. migrate를 마쳤다면 두 번째 줄부터 사용한다.
+
+```powershell
+./dist/ollacode-agent-preview.exe update install ./v3 ./trusted.pem
+./dist/ollacode-agent-preview.exe update native-status
+./dist/ollacode-agent-preview.exe update upgrade ./v3.1
+./dist/ollacode-agent-preview.exe update rollback
+```
+
+설치 위치는 `~/.ollacode/native-preview`다. 동일 홈의 실행 잠금이 잡혀 있으면 교체하지 않는다. 새 버전은 최초 고정한 공개키로 검사한다. 교체 전후에 `--version`을 실행하고 실패하면 기존 활성 버전의 검증된 보관본으로 복원을 시도한다. 이전 버전으로 돌아가면 방금 사용하던 버전이 이전 버전 자리에 들어간다.
+
+교체 중 종료되거나 설치 파일이 손상되면 외부 실행 파일에서 `update recover`를 실행한다. 마지막으로 확정된 버전으로 복원하며, 첫 설치 중단 시에만 대기 중이던 버전을 사용한다. `install.json`과 해시 이름의 `.bin` 보관본이 필요하다. 복원 후 상태를 확인하고 필요하면 `service start`로 다시 시작한다.
+
+## 백업과 서비스
+
+설치·이전·업데이트·롤백·복구 전에 `native-preview/backups/<UUID>/`에 기존 config.json과 sessions, recovery, vault, queue, service 디렉터리를 복사한다. 서비스 pid와 stop 파일은 제외한다. 백업 실패 시 교체하지 않는다. `complete` 파일이 있는 백업만 사용한다. 설정과 암호화 키가 포함되므로 백업 폴더를 외부에 공유하지 않는다. 자동 삭제하지 않으므로 보관 공간을 확인한다.
+
+수동 복원 시 워커와 CLI를 모두 종료하고 현재 데이터를 별도 보관한다. 같은 사용자 계정과 원래 경로에서 필요한 파일을 선별해 복원한다. 암호화한 세션과 예약에는 해당 백업의 키가 필요하다. 바이너리 롤백은 사용자 데이터를 덮어쓰지 않는다.
+
+현재 프로젝트에 진행·대기 작업이 있으면 실행 중인 서비스를 중지하지 않고 전환을 보류한다. 유휴 서비스에는 정상 종료를 요청하고 교체 후 새 실행 파일로 다시 시작한다. 서비스 시작 실패 시 이전 Go 버전이 있으면 복원과 재시작을 시도한다. 첫 이전에는 외부 Go 도우미로 서비스 시작을 시도한다. 중간에 프로세스를 강제 종료했다면 복구 후 서비스 상태를 직접 확인한다.
+
+로컬 서명 묶음만 지원한다. 테스트는 `go test -count=1 -run 'TestNativeInstall|TestBackupFailureAndBusyService' ./cmd/ollacode-agent-preview`로 실행한다. 실제 배포 키 발급, 네트워크 다운로드와 전역 명령 교체는 포함하지 않는다.

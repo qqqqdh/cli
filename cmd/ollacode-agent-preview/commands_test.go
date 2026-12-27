@@ -117,7 +117,7 @@ func TestCommandMenu(t *testing.T) {
 		t.Fatal("needs arg")
 	}
 	enter(m, "한글")
-	if m.current != nil || !strings.Contains(m.note, "미지원") || string(m.draft) != "/plan 한글" {
+	if m.current != nil || !strings.Contains(m.note, "대화 세션") || string(m.draft) != "/plan 한글" {
 		t.Fatal(m.note)
 	}
 	keypress(m, 'u', tea.ModCtrl)
@@ -279,16 +279,13 @@ func TestChangesIsReadOnly(t *testing.T) {
 
 func TestCommandIsolation(t *testing.T) {
 	m := savedChat(t, config.Home(t.TempDir()), t.TempDir())
-	for _, c := range builtins {
-		if c.run != nil {
-			continue
-		}
-		if _, err := m.dispatch("/" + c.name + " example"); err == nil || m.current != nil || len(m.turns.Items) > 0 {
-			t.Fatal(c.name)
-		}
-	}
 	enter(m, "active")
 	turn := m.current
+	for _, name := range []string{"plan", "edit", "review", "mode", "team", "duo", "git", "mcp", "rewind", "provider", "yolo"} {
+		if _, err := m.dispatch("/" + name + " example"); err == nil || m.current != turn || m.task != nil || len(m.turns.Items) > 0 {
+			t.Fatal(name)
+		}
+	}
 	enter(m, "/clear")
 	if !m.turns.Accepts(turn) {
 		t.Fatal("cleared active request")

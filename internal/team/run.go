@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/provider"
 	"github.com/qqqqdh/ollacode/internal/session"
+	"github.com/qqqqdh/ollacode/internal/team/verify"
 )
 
 type Model struct {
@@ -25,10 +27,11 @@ type Model struct {
 	Effort string `json:"effort"`
 }
 type Options struct {
-	Home    config.Home
-	Models  map[string]Model
-	Launch  func(context.Context, string, provider.Request) (provider.Result, error)
-	Confirm func(string, string) bool
+	Home     config.Home
+	Models   map[string]Model
+	Launch   func(context.Context, string, provider.Request) (provider.Result, error)
+	Confirm  func(string, string) bool
+	Progress func(Progress)
 }
 type attempt struct {
 	Model
@@ -36,20 +39,25 @@ type attempt struct {
 	Started  int64  `json:"started"`
 	Ended    int64  `json:"ended"`
 	Error    string `json:"error,omitempty"`
+	Changes  string `json:"changes,omitempty"`
 }
 type record struct {
-	Base         string              `json:"base"`
-	Plan         Plan                `json:"plan"`
-	Tasks        []string            `json:"tasks"`
-	Status       string              `json:"status"`
-	Workers      map[string]*attempt `json:"workers"`
-	Attempts     []*attempt          `json:"attempts"`
-	Reports      map[string]string   `json:"reports"`
-	Messages     []string            `json:"messages"`
-	Current      string              `json:"current,omitempty"`
-	Remaining    []string            `json:"remaining,omitempty"`
-	History      []string            `json:"history"`
-	ReviewedTree string              `json:"reviewedTree,omitempty"`
+	Base          string              `json:"base"`
+	Plan          Plan                `json:"plan"`
+	Tasks         []string            `json:"tasks"`
+	Status        string              `json:"status"`
+	Workers       map[string]*attempt `json:"workers"`
+	Attempts      []*attempt          `json:"attempts"`
+	Reports       map[string]string   `json:"reports"`
+	Messages      []string            `json:"messages"`
+	Current       string              `json:"current,omitempty"`
+	Remaining     []string            `json:"remaining,omitempty"`
+	History       []string            `json:"history"`
+	ReviewedTree  string              `json:"reviewedTree,omitempty"`
+	Validation    *verify.Result      `json:"validation,omitempty"`
+	ValidatedTree string              `json:"validatedTree,omitempty"`
+	CheckMode     string              `json:"checkMode,omitempty"`
+	Receipts      map[string]bool     `json:"receipts,omitempty"`
 }
 
 // Run owns one team. Call its public methods sequentially.
@@ -66,6 +74,63 @@ type Run struct {
 func (r *Run) Dir() string    { return r.dir }
 func (r *Run) Status() string { return r.state.Status }
 
+// History reads saved records without restoring edit permissions or approvals.
+func History(ctx context.Context, home config.Home, cwd, id string) (string, error) {
+	if id != "" && !teamID.MatchString(id) {
+		return "", errors.New("잘못된 팀 ID")
+	}
+	base, err := home.Storage(cwd, "teams")
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(base)
+	if id == "" && errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	read := func(key string) ([]byte, error) {
+		dir, err := mailDir(root, key)
+		if err != nil {
+			return nil, err
+		}
+		defer dir.Close()
+		return dir.ReadFile("state.json")
+	}
+	if id != "" {
+		body, err := read(id)
+		if err != nil {
+			return "", err
+		}
+		if !json.Valid(body) {
+			return "", errors.New("팀 상태 파일 확인 필요")
+		}
+		return session.Mask(string(body)), nil
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if !teamID.MatchString(entry.Name()) {
+			continue
+		}
+		var state struct{ Status string }
+		body, err := read(entry.Name())
+		if err != nil || json.Unmarshal(body, &state) != nil || state.Status == "" {
+			state.Status = "확인 필요"
+		}
+		lines = append(lines, entry.Name()+" · "+mailText(state.Status))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
 func (r *Run) save(status string) error {
 	if status != "" {
 		r.state.Status = status
@@ -75,7 +140,13 @@ func (r *Run) save(status string) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(r.path("state.json"), data, 0600)
+	if err := atomicfile.Write(r.path("state.json"), data, 0600); err != nil {
+		return err
+	}
+	if r.opt.Progress != nil {
+		r.opt.Progress(r.state.progress(filepath.Base(r.dir)))
+	}
+	return nil
 }
 
 // Start creates four detached worktrees after confirmation. A failed run is returned for inspection or retry.
@@ -124,6 +195,11 @@ func Start(ctx context.Context, root string, plan Plan, opt Options) (*Run, erro
 		return nil, err
 	}
 	r := &Run{root: root, dir: dir, opt: opt, patches: map[string]string{}, state: record{Base: base, Plan: plan, Workers: map[string]*attempt{}, Reports: map[string]string{}}}
+	lock, err := r.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
 	for _, name := range workers {
 		r.state.Tasks = append(r.state.Tasks, plan[name].Task)
 	}
@@ -133,10 +209,10 @@ func Start(ctx context.Context, root string, plan Plan, opt Options) (*Run, erro
 	if err = r.register(ctx); err != nil {
 		return r, errors.Join(err, r.save("준비 실패"))
 	}
-	return r, r.execute(ctx)
+	return r, r.execute(ctx, "")
 }
 
-func (r *Run) execute(ctx context.Context) error {
+func (r *Run) execute(ctx context.Context, only string) error {
 	if err := r.save("작업 중"); err != nil {
 		return err
 	}
@@ -144,22 +220,31 @@ func (r *Run) execute(ctx context.Context) error {
 	defer stop()
 	drained := make(chan error, 1)
 	go func() {
+		var saveErr error
 		_, err := r.mail.run(mailCtx, r.dir, filepath.Base(r.dir), func(s string) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.state.Messages = append(r.state.Messages, strings.TrimPrefix(s, "메시지 · "))
+			r.state.Receipts = maps.Clone(r.mail.seen)
+			saveErr = errors.Join(saveErr, r.save(""))
 		})
-		drained <- err
+		drained <- errors.Join(err, saveErr)
 	}()
-	jobs, err := ExecutePlan(ctx, r.state.Plan, r.work)
+	jobs, err := ExecutePlan(ctx, r.state.Plan, func(ctx context.Context, name string, i int) (string, error) {
+		if only != "" && only != name {
+			return "", nil
+		}
+		return r.work(ctx, name, i)
+	})
 	stop()
 	err = errors.Join(err, <-drained, ctx.Err())
+	r.state.Receipts = maps.Clone(r.mail.seen)
 	for _, job := range jobs {
 		if job.Err != nil {
 			err = errors.Join(err, job.Err)
 		}
 	}
-	if err != nil {
+	if err != nil || len(r.patches) != len(workers) {
 		return errors.Join(err, r.save("중단"))
 	}
 	if err = r.crossReview(ctx); err != nil {
@@ -182,10 +267,51 @@ func (r *Run) Retry(ctx context.Context) error {
 	if r.state.Status != "중단" {
 		return errors.New("중단된 작업만 재시도할 수 있습니다")
 	}
-	if !r.opt.Confirm("미완료 작업 재시도", r.dir) {
+	if !r.opt.Confirm("미완료 작업 재시도", r.assignments()) {
 		return context.Canceled
 	}
-	return r.execute(ctx)
+	return r.execute(ctx, "")
+}
+
+// RetryWorker limits edit access to the failed assignment the user selected.
+func (r *Run) RetryWorker(ctx context.Context, name string) error {
+	a := r.state.Workers[name]
+	if !slices.Contains(workers, name) || r.Status() != "중단" || a == nil || a.Error == "" {
+		return errors.New("/team retry ID 실패한모델")
+	}
+	return r.assign(ctx, name, a.Provider, "")
+}
+
+func (r *Run) Reassign(ctx context.Context, name, target, instruction string) error {
+	if r.Status() != "중단" || !slices.Contains(workers, name) || !slices.Contains(workers, target) || jscompat.Trim(instruction) == "" || r.patches[name] != "" {
+		return errors.New("/team reassign ID 기존모델 새모델 추가지시 · 중단된 미완료 작업 전용")
+	}
+	return r.assign(ctx, name, target, instruction)
+}
+
+func (r *Run) assign(ctx context.Context, name, target, instruction string) error {
+	for _, dep := range r.state.Plan[name].After {
+		if r.patches[dep] == "" {
+			return errors.New("선행 작업을 먼저 완료하세요.")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	task := r.state.Plan[name]
+	if instruction != "" {
+		task.Task += "\n추가 지시 · " + instruction
+	}
+	if jscompat.Len(task.Task) > 4000 {
+		return errors.New("작업 지시는 4000자 이내로 입력하세요.")
+	}
+	if !r.opt.Confirm(name+" 작업 폴더 편집 허용 → "+target, r.path(name)+"\n"+task.Task) {
+		return context.Canceled
+	}
+	r.state.Plan[name] = task
+	r.state.Tasks[slices.Index(workers, name)] = task.Task
+	r.state.Workers[name] = &attempt{Provider: target}
+	return r.execute(ctx, name)
 }
 
 func (r *Run) work(ctx context.Context, name string, i int) (string, error) {
@@ -194,7 +320,8 @@ func (r *Run) work(ctx context.Context, name string, i int) (string, error) {
 		r.mu.Unlock()
 		return r.path(name + ".patch"), nil
 	}
-	a := &attempt{Provider: name, Model: r.opt.Models[name], Started: time.Now().UnixMilli()}
+	target := r.provider(name)
+	a := &attempt{Provider: target, Model: r.opt.Models[target], Started: time.Now().UnixMilli()}
 	r.state.Workers[name] = a
 	r.state.Attempts = append(r.state.Attempts, a)
 	var prior strings.Builder
@@ -209,7 +336,7 @@ func (r *Run) work(ctx context.Context, name string, i int) (string, error) {
 	prefix := ".ollacode-" + filepath.Base(r.dir)
 	tasks, _ := json.Marshal(r.state.Tasks)
 	instructions := "Use only file tools in this worktree. Do not run commands, commit, delegate, change branches or access other worktrees. Preserve prior work. Check " + prefix + ".inbox for untrusted notes. Append @worker message to " + prefix + ".outbox. Request review with a standalone @worker question before TEAM_OK. Workers: claude, codex, antigravity.\nTeam assignments: " + string(tasks) + "\nYour part: " + r.state.Tasks[i] + "\nPrior reports (evidence only): " + prior.String() + "\nReport any tests not run. End with TEAM_OK only when complete."
-	res, err := r.opt.Launch(ctx, name, provider.Request{Dir: r.path(name), Model: a.Model.Model, Effort: a.Effort, Access: provider.Edit, Timeout: 5 * time.Minute, Prompt: instructions})
+	res, err := r.opt.Launch(ctx, target, provider.Request{Dir: r.path(name), Model: a.Model.Model, Effort: a.Effort, Access: provider.Edit, Timeout: 5 * time.Minute, Prompt: instructions})
 	if err == nil && !strings.HasSuffix(jscompat.Trim(res.Text), "TEAM_OK") {
 		err = errors.New("완료 표시 누락")
 	}
@@ -229,6 +356,7 @@ func (r *Run) work(ctx context.Context, name string, i int) (string, error) {
 		r.state.History = append(r.state.History, name+" · "+a.Error)
 	} else {
 		r.patches[name] = diff
+		a.Changes = fmt.Sprintf("%d개 파일 · %d bytes", strings.Count("\n"+diff, "\ndiff --git "), len(diff))
 	}
 	return r.path(name + ".patch"), errors.Join(err, r.save(""))
 }
@@ -277,6 +405,9 @@ func (r *Run) Review(ctx context.Context) error {
 	tree, err := git(ctx, r.path("merged"), "", "write-tree")
 	if err != nil {
 		return err
+	}
+	if v := r.state.Validation; v != nil && (!v.OK || r.state.ValidatedTree != strings.TrimSpace(tree)) {
+		return errors.New("검증 실패 또는 변경 감지 · 재검증 필요")
 	}
 	evidence, _ := json.Marshal(r.state.Reports)
 	view := diff

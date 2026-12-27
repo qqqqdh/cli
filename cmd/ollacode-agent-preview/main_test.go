@@ -16,6 +16,54 @@ import (
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 )
 
+func TestPreviewVisionConfig(t *testing.T) {
+	dir, home := t.TempDir(), config.Home(t.TempDir())
+	put(t, home.UserConfig(), `{"visionModel":"eyes"}`)
+	put(t, config.ProjectConfig(dir), `{"visionModel":"untrusted"}`)
+	put(t, filepath.Join(dir, "sample.png"), "fixture")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"remote","remote_host":"external"},{"name":"eyes:latest"}]}`)
+		case "/api/show":
+			fmt.Fprint(w, `{"capabilities":["completion"]}`)
+		case "/api/chat":
+			b, _ := io.ReadAll(r.Body)
+			v, err := jscompat.Parse(b)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			switch v.Get("model").Text() {
+			case "eyes:latest", "override":
+				fmt.Fprint(w, `{"done":true,"message":{"content":"seen"}}`)
+			case "text":
+				if !strings.Contains(string(b), "seen") {
+					t.Error("missing description")
+				}
+				fmt.Fprintln(w, `{"done":true,"message":{"content":"ok"}}`)
+			default:
+				t.Error("unexpected model")
+			}
+		default:
+			t.Error(r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	args := []string{"--model", "text", "--image", "sample.png", "-p", "describe"}
+	var diag bytes.Buffer
+	if run(t.Context(), home, dir, server.URL, args, io.Discard, &diag) != 0 {
+		t.Fatal(diag.String())
+	}
+	put(t, home.UserConfig(), `{"visionModel":"remote"}`)
+	if run(t.Context(), home, dir, server.URL, args, io.Discard, &diag) == 0 || !strings.Contains(diag.String(), "visionModel") {
+		t.Fatal(diag.String())
+	}
+	if run(t.Context(), home, dir, server.URL, append(args, "--vision-model", "override"), io.Discard, &diag) != 0 {
+		t.Fatal(diag.String())
+	}
+}
+
 func TestPreview(t *testing.T) {
 	dir := t.TempDir()
 	home := config.Home(t.TempDir())

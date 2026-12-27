@@ -55,7 +55,7 @@ func (v *Vault) cipher(create bool) (cipher.AEAD, error) {
 }
 
 func loadKey(dir string, create bool) ([]byte, error) {
-	if err := privateDirectory(dir); err != nil {
+	if err := PrivateDirectory(dir); err != nil {
 		return nil, err
 	}
 	file := filepath.Join(dir, "v1", "session.key")

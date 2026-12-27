@@ -42,7 +42,7 @@ func (r *Recovery) Save(request string, items []string, session string, closed b
 	if request == "" && len(items) == 0 {
 		return remove(r.file)
 	}
-	if err := privateDirectory(r.dir); err != nil {
+	if err := PrivateDirectory(r.dir); err != nil {
 		return err
 	}
 	rec := Record{Request: Mask(request), Items: make([]string, len(items)), Session: session, Time: time.Now().UnixMilli()}

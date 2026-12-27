@@ -271,10 +271,14 @@ func TestTextMatches(t *testing.T) {
 		}
 		streams = append(streams, append([]string{}, cut(r, s)...))
 	}
-	want := js(t, t.TempDir(), row{"strip", texts}, row{"stream", streams})
+	want := js(t, t.TempDir(), row{"strip", texts}, row{"stream", streams}, row{"strip", []string{"\x1b]a b\x07"}})
+	strip := jscompat.StripVT
+	if want[2].Items()[0].Text() != "" {
+		strip = jscompat.StripVTLegacy
+	}
 	bad := 0
 	for i, w := range want[0].Items() {
-		if got := jscompat.StripVT(texts[i]); got != w.Text() && bad < 5 {
+		if got := strip(texts[i]); got != w.Text() && bad < 5 {
 			bad++
 			t.Errorf("%q\n GO %q\n JS %q", texts[i], got, w.Text())
 		}
@@ -515,7 +519,10 @@ func replay(t *testing.T, cases []request) {
 	mcp := `[{"name":"a-1","enabled":true},{"name":"b","enabled":false},{"name":"c_2"}]`
 	want := js(t, home, row{"chat", map[string]string{"FAKE_LOG": filepath.Join(home, "log"), "FAKE_MCP": mcp}, cases})[0].Items()
 	for i, c := range cases {
-		one, err := json.Marshal(c)
+		// The prompt goes through stdin, never through the fake CLI environment.
+		response := c
+		response.Prompt = ""
+		one, err := json.Marshal(response)
 		must(t, err)
 		b.env = []string{"FAKE_CASE=" + string(one), "FAKE_MCP=" + mcp}
 		ctx, stop := context.Background(), func() {}

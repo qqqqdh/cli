@@ -41,7 +41,9 @@ func newBox(t *testing.T) *box {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node가 없어 JS와 비교하지 못함")
 	}
-	dir := t.TempDir()
+	// Node's process.cwd() resolves aliases such as /var -> /private/var.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
 	b := &box{t: t, home: config.Home(filepath.Join(dir, "한글 사용자")), cwd: filepath.Join(dir, "프로젝트 A")}
 	must(t, os.Mkdir(string(b.home), 0o755))
 	must(t, os.Mkdir(b.cwd, 0o755))

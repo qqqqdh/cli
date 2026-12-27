@@ -1,5 +1,4 @@
-// Command ollacode-agent-preview runs a prompt or a cancellable local chat.
-// File access is opt-in through --file, --edit, --image, --mentions and --web-context.
+// Command ollacode-agent-preview runs standalone commands, prompts and local chat.
 package main
 
 import (
@@ -19,6 +18,8 @@ import (
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/ollama"
 	"github.com/qqqqdh/ollacode/internal/permission"
+	"github.com/qqqqdh/ollacode/internal/provider"
+	"github.com/qqqqdh/ollacode/internal/session"
 	"github.com/qqqqdh/ollacode/internal/tools"
 )
 
@@ -34,7 +35,19 @@ func main() {
 		os.Exit(1)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	if err := holdInstalled(home, os.Args[1:]); err != nil {
+		cancel()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	// Unblock a pending pipe or survey read on Ctrl+C.
+	stopRead := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
+	if len(os.Args) > 1 && detached(ctx, home, dir, os.Args[1:]) {
+		cancel()
+		return
+	}
 	code := run(ctx, home, dir, "http://127.0.0.1:11434", os.Args[1:], os.Stdout, os.Stderr)
+	stopRead()
 	cancel()
 	os.Exit(code)
 }
@@ -102,10 +115,37 @@ func reader(home config.Home, dir, file string) func(context.Context, string, *j
 }
 
 func run(ctx context.Context, home config.Home, dir, host string, args []string, out, diag io.Writer) int {
+	if len(args) > 0 && (!strings.HasPrefix(args[0], "-") || args[0] == "-v" || args[0] == "--version") {
+		report, err := standalone(ctx, home, dir, args, os.Stdin, out, diag)
+		if report != "" {
+			if _, writeErr := fmt.Fprintln(out, clean(report)); writeErr != nil {
+				fmt.Fprintln(diag, writeErr)
+				return 1
+			}
+		}
+		if err == errTruncated {
+			return 2
+		}
+		if err != nil {
+			fmt.Fprintln(diag, session.Mask(jscompat.StripVT(err.Error())))
+			return 1
+		}
+		return 0
+	}
 	flags := flag.NewFlagSet("ollacode-agent-preview", flag.ContinueOnError)
 	flags.SetOutput(diag)
-	model := flags.String("model", "", "로컬 Ollama 모델")
+	if slices.Equal(args, []string{"-h"}) || slices.Equal(args, []string{"--help"}) {
+		flags.SetOutput(out)
+	}
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), standaloneHelp)
+		flags.PrintDefaults()
+	}
+	source := flags.String("provider", "ollama", "ollama 또는 외부 단일 요청(-p) · codex|claude|antigravity")
+	model := flags.String("model", "", "모델 이름 · 외부 CLI는 생략 가능")
+	flags.StringVar(model, "m", "", "--model")
 	prompt := flags.String("p", "", "사용자 요청")
+	flags.StringVar(prompt, "print", "", "-p")
 	read := flags.String("file", "", "읽기를 허용할 프로젝트 파일 한 개")
 	edit := flags.String("edit", "", "대화에서 매번 승인 후 편집할 기존 파일 한 개 · /undo")
 	save := flags.Bool("save", false, "대화와 예약 암호화 저장 · /sessions · /resume ID · /recover")
@@ -119,6 +159,7 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		paths = append(paths, s)
 		return nil
 	})
+	flags.Func("i", "--image", flags.Lookup("image").Value.Set)
 	record := flags.Bool("usage", false, "모델명·토큰 수·상태를 미리보기 전용 JSONL에 기록")
 	budget := flags.String("budget", "", "요청별 토큰 예산 · 숫자 또는 off · --usage 필요")
 	turns := flags.Int("max-turns", 30, "최대 응답 라운드")
@@ -128,8 +169,38 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		}
 		return 1
 	}
+	if !*chatMode && flags.NArg() == 0 && *prompt == "" {
+		explicit := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "print" || f.Name == "p" {
+				explicit = true
+			}
+		})
+		if info, e := os.Stdin.Stat(); !explicit && e == nil && info.Mode()&os.ModeCharDevice == 0 {
+			text, e := io.ReadAll(io.LimitReader(os.Stdin, (8<<20)+1))
+			if e != nil || len(text) > 8<<20 {
+				fmt.Fprintln(diag, "표준 입력을 읽을 수 없습니다. 최대 8 MiB입니다.")
+				return 1
+			}
+			*prompt = strings.TrimSpace(string(text))
+		}
+	}
+	if *source != "ollama" {
+		valid := provider.Check(*source) == nil && flags.NArg() == 0 && strings.TrimSpace(*prompt) != ""
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "provider", "model", "m", "p", "print", "usage", "budget":
+			default:
+				valid = false
+			}
+		})
+		if !valid {
+			fmt.Fprintln(diag, "--provider codex|claude|antigravity -p 요청 [--model 모델] [--usage [--budget 예산]]")
+			return 1
+		}
+	}
 	invalidMode := *chatMode == (strings.TrimSpace(*prompt) != "") || (*edit != "" || *save || *clip) && !*chatMode
-	if invalidMode || *edit != "" && *read != "" || flags.NArg() != 0 || strings.TrimSpace(*model) == "" || *turns < 1 {
+	if invalidMode || *edit != "" && *read != "" || flags.NArg() != 0 || *source == "ollama" && strings.TrimSpace(*model) == "" || *turns < 1 {
 		flags.Usage()
 		return 1
 	}
@@ -137,6 +208,45 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 	if err != nil {
 		fmt.Fprintln(diag, err)
 		return 1
+	}
+	if *source != "ollama" {
+		loaded, err := home.Load(dir, false)
+		if err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+		cfg := loaded.Config
+		if *budget == "" {
+			usage.limit, err = configuredBudget(cfg)
+			if err != nil || usage.limit > 0 && !*record {
+				fmt.Fprintln(diag, "taskTokenBudget 설정을 확인하고 예산을 적용하려면 --usage를 지정하세요.")
+				return 1
+			}
+		}
+		saved := cfg.Get("providerModels").Get(*source).Text()
+		effort := cfg.Get("providerEfforts").Get(*source).Text()
+		if *model == "" {
+			*model = saved
+		} else if *model != saved {
+			effort = ""
+		}
+		if strings.HasPrefix(strings.TrimSpace(*model), "-") {
+			fmt.Fprintln(diag, "외부 모델 이름을 확인하세요.")
+			return 1
+		}
+		client := provider.Client{Home: home, Start: provider.Start}
+		err = usage.track(ctx, "print", func(s string) { fmt.Fprintln(diag, s) }, func(ctx context.Context) error {
+			r, err := client.Run(ctx, *source, provider.Request{Dir: dir, Prompt: *prompt, Model: *model, Effort: effort, Access: provider.Model})
+			if err == nil {
+				_, err = fmt.Fprintln(out, jscompat.StripVT(r.Text))
+			}
+			return err
+		})
+		if err != nil {
+			fmt.Fprintln(diag, session.Mask(jscompat.StripVT(err.Error())))
+			return 1
+		}
+		return 0
 	}
 	file := *read
 	if *edit != "" {
@@ -201,6 +311,28 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 			return "", err
 		}
 		input.VisionModel = *vision
+		if len(input.Images) > 0 && input.VisionModel == "" {
+			loaded, err := home.Load(dir, false)
+			if err != nil {
+				return "", err
+			}
+			if configured := jscompat.Trim(loaded.Config.Get("visionModel").Text()); configured != "" {
+				models, err := a.Ollama.Models(turn.Context)
+				if err != nil {
+					return "", err
+				}
+				for _, item := range models {
+					n := item.Get("name").Text()
+					if (n == configured || n == configured+":latest") && localTag(item, n) {
+						input.VisionModel = n
+						break
+					}
+				}
+				if input.VisionModel == "" {
+					return "", errors.New("visionModel 설정에서 설치된 로컬 모델을 지정하세요.")
+				}
+			}
+		}
 		if *web {
 			input.Web = webContext(home, dir, host, turn.Text, a.WebLimit())
 		}
@@ -209,6 +341,10 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 	}
 	if *chatMode {
 		m := &chat{ctx: ctx, ask: ask, a: a, editor: ed, media: media, usage: usage}
+		if err := m.initExtensions(); err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
 		if *save {
 			h, err := newHistory(home, a)
 			if err != nil {

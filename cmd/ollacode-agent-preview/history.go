@@ -15,6 +15,7 @@ import (
 )
 
 type history struct {
+	source  string
 	store   *session.Store
 	input   *session.History
 	warning error
@@ -48,7 +49,11 @@ func (m *chat) save() error {
 
 // A new branch must be saved before it becomes the recovery target.
 func (h *history) persist(doc session.Session, messages []convo.Message, point *convo.Checkpoint) error {
-	_ = doc.Doc.Set("provider", "ollama")
+	source := h.source
+	if source == "" {
+		source = "ollama"
+	}
+	_ = doc.Doc.Set("provider", source)
 	_ = doc.Doc.Set("messages", jscompat.NewArray(messages...))
 	_ = doc.Doc.Set("checkpoint", point)
 	return h.store.Save(doc)

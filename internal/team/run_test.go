@@ -118,7 +118,12 @@ func TestTeamRetryReviewAndApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	unchanged(t, root)
-	if err = r.Retry(ctx); err == nil || r.Status() != "검토 보류" {
+	r, release, err := Open(ctx, root, filepath.Base(r.Dir()), opt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err = r.Resume(ctx); err == nil || r.Status() != "검토 보류" {
 		t.Fatal(r.Status(), err)
 	}
 	if counts["claude"] != 1 || counts["codex"] != 2 || counts["antigravity"] != 1 || cross != 1 {
@@ -167,6 +172,45 @@ func TestTeamRetryReviewAndApply(t *testing.T) {
 	}
 }
 
+func TestTeamRetryOnlySelectedWorker(t *testing.T) {
+	root, p, opt := setupTeam(t)
+	ctx := t.Context()
+	first := true
+	opt.Launch = func(_ context.Context, name string, req provider.Request) (provider.Result, error) {
+		if req.Access == provider.Read {
+			return provider.Result{Text: "TEAM_APPROVED"}, nil
+		}
+		if first && name != "claude" {
+			return provider.Result{}, errors.New("offline")
+		}
+		return provider.Result{Text: "TEAM_OK"}, os.WriteFile(filepath.Join(req.Dir, name+".txt"), []byte(name+"\n"), 0600)
+	}
+	r, err := Start(ctx, root, p, opt)
+	if err == nil || r == nil || r.Status() != "중단" {
+		t.Fatal(err)
+	}
+	first = false
+	if r.RetryWorker(ctx, "claude") == nil || r.RetryWorker(ctx, "../codex") == nil {
+		t.Fatal("invalid retry")
+	}
+	r.opt.Confirm = func(string, string) bool { return false }
+	if !errors.Is(r.RetryWorker(ctx, "codex"), context.Canceled) || len(r.state.Attempts) != 3 {
+		t.Fatal("denied retry")
+	}
+	r.opt.Confirm = opt.Confirm
+	if err := r.RetryWorker(ctx, "codex"); err != nil || r.Status() != "중단" || len(r.state.Attempts) != 4 || r.state.Attempts[3].Provider != "codex" {
+		t.Fatal(err, r.Status(), len(r.state.Attempts))
+	}
+	if err := r.RetryWorker(ctx, "antigravity"); err != nil || r.Status() != "적용 대기" || len(r.state.Attempts) != 5 {
+		t.Fatal(err, r.Status(), len(r.state.Attempts))
+	}
+	list, err := History(ctx, opt.Home, root, "")
+	if err != nil || list != filepath.Base(r.Dir())+" · 적용 대기" {
+		t.Fatal(list, err)
+	}
+	unchanged(t, root)
+}
+
 func TestTeamConflictAndFullApply(t *testing.T) {
 	root, p, opt := setupTeam(t)
 	opt.Launch = func(ctx context.Context, name string, req provider.Request) (provider.Result, error) {
@@ -187,12 +231,17 @@ func TestTeamConflictAndFullApply(t *testing.T) {
 	if r.Finish(ctx) == nil {
 		t.Fatal("unresolved conflict accepted")
 	}
+	r, release, err := Open(ctx, root, filepath.Base(r.Dir()), opt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	unchanged(t, root)
 	put(t, r.path("merged"), "base.txt", "resolved\n")
 	if _, err = git(ctx, r.path("merged"), "", "add", "base.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if err = r.Finish(ctx); err != nil {
+	if err = r.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err = r.Apply(ctx, nil); err != nil {

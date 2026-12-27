@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -64,10 +63,7 @@ func (writer) Close() error { return nil }
 
 // ServeDuo is the built-in duo server on in and out. It works in root until in ends.
 func ServeDuo(ctx context.Context, home config.Home, root string, in io.Reader, out io.Writer) error {
-	root, err := filepath.Abs(root)
-	if err == nil {
-		root, err = filepath.EvalSymlinks(root)
-	}
+	root, err := jscompat.Realpath(root)
 	if err != nil {
 		return err
 	}

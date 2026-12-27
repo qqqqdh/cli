@@ -10,6 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/qqqqdh/ollacode/internal/agent"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
+	"github.com/qqqqdh/ollacode/internal/team"
+	ui "github.com/qqqqdh/ollacode/internal/ui/text"
 )
 
 type output struct {
@@ -24,6 +26,11 @@ type completed struct {
 type askFunc func(*agent.Turn, func(string, string)) (string, error)
 
 type chat struct {
+	monitor          *teamMonitor
+	ext              *extensions
+	restoreAgent     *agent.Agent
+	task             context.CancelFunc
+	commandInput     string
 	ctx              context.Context
 	a                *agent.Agent
 	editor           *editor
@@ -59,6 +66,15 @@ func interactive(m *chat, out io.Writer) error {
 	p := tea.NewProgram(m, tea.WithContext(m.ctx), tea.WithOutput(out))
 	m.send = p.Send
 	_, err := p.Run()
+	if m.task != nil {
+		m.task()
+	}
+	if m.ext != nil {
+		m.ext.close()
+	}
+	if m.panel != nil && m.panel.diff != nil {
+		m.panel.diff.cancel()
+	}
 	m.media.cancel()
 	if m.job != nil {
 		m.job.cancel()
@@ -101,6 +117,9 @@ func (m *chat) start() tea.Cmd {
 		return nil
 	}
 	m.retry = &retryRequest{text: t.Text}
+	if m.editor != nil {
+		m.editor.turnStart = len(m.a.Messages)
+	}
 	if m.media != nil {
 		m.media.active, m.media.staged = m.media.staged, nil
 		m.retry.images = m.media.active
@@ -114,6 +133,9 @@ func (m *chat) start() tea.Cmd {
 	m.transcript += "› " + t.Text + "\n"
 	m.note = ""
 	ask, send, usage := m.ask, m.send, m.usage
+	if m.ext != nil {
+		ask = m.wrapAsk(ask)
+	}
 	return func() tea.Msg {
 		stop, err := usage.ask(ask, t, func(kind, s string) {
 			if t.Context.Err() == nil {
@@ -153,18 +175,121 @@ func (m *chat) submit(priority bool) tea.Cmd {
 		m.note = err.Error()
 		return nil
 	}
-	m.remember(text)
+	if cmdName, _ := splitArg(text); cmdName != "/mcp" {
+		m.remember(text)
+	}
 	m.setDraft("")
 	m.nav.offset = 0
 	return cmd
 }
 
 func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.task != nil {
+		switch v := msg.(type) {
+		case team.Progress:
+			if m.monitor == nil {
+				m.monitor = &teamMonitor{Progress: v}
+				return m, m.monitor.tick()
+			}
+			m.monitor.Progress = v
+			return m, nil
+		case monitorTick:
+			if v.board == m.monitor && m.monitor != nil {
+				return m, m.monitor.tick()
+			}
+			return m, nil
+		case nativeResult:
+			m.monitor = nil
+			m.task()
+			m.task = nil
+			m.panel = nil
+			m.note = ""
+			if v.err != nil {
+				m.note = v.err.Error()
+			} else if v.body != "" && m.commandInput != "" {
+				appendPair(m, m.commandInput, v.body)
+				m.transcript += "\n› " + m.commandInput + "\n" + v.body + "\n"
+				if err := m.save(); err != nil {
+					m.note = err.Error()
+				}
+			}
+			m.commandInput = ""
+			if v.body != "" {
+				m.panel = &page{title: v.title, lines: strings.Split(v.body, "\n")}
+			}
+			if m.quitting {
+				return m, m.closeChat()
+			}
+			return m, nil
+		case nativeApproval:
+			body := clean(v.body)
+			m.panel = &page{title: v.title, lines: strings.Split(body, "\n"), confirmLabel: "승인", confirm: func() tea.Cmd { v.answer <- approve; return nil }, decline: func() { v.answer <- reject }}
+			if v.canSplit {
+				m.panel.split = func() { v.answer <- pickHunks }
+			}
+			if strings.HasPrefix(body, "diff --git ") {
+				m.panel.diff = &diffView{cancel: m.task, files: patchFiles(strings.ReplaceAll(body, "\t", "    "))}
+				m.panel.selectDiff(0)
+			}
+			return m, nil
+		case tea.PasteMsg:
+			if m.monitor != nil && m.panel == nil && m.monitor.typing {
+				m.monitor.append(v.Content)
+			}
+			return m, nil
+		case tea.KeyPressMsg:
+			if m.monitor != nil && m.panel == nil && m.monitor.key(m, v) {
+				return m, nil
+			}
+			switch v.String() {
+			case "h", "H":
+				if m.panel != nil && m.panel.split != nil {
+					m.panel.split()
+					m.panel = nil
+				}
+			case "ctrl+n":
+				if m.panel != nil && m.panel.decline != nil {
+					m.panel.decline()
+					m.panel = nil
+				}
+			case "ctrl+d", "ctrl+c", "esc", "ctrl+x", "q", "enter":
+				m.quitting = v.String() == "ctrl+d"
+				m.task()
+				m.panel = nil
+				m.note = "중단 중"
+			case "ctrl+y":
+				if m.panel != nil && m.panel.confirm != nil {
+					m.panel.confirm()
+					m.panel = nil
+				}
+			default:
+				if m.panel != nil {
+					m.pageKey(v.String())
+				}
+			}
+			return m, nil
+		}
+	}
 	switch v := msg.(type) {
+	case editedFile:
+		m.finishEditor(v)
+	case refreshBoard:
+		if m.panel == v.panel {
+			top := m.panel.top
+			cmd, _ := m.jobCommand("dashboard", "")
+			m.panel.top = top
+			return m, cmd
+		}
 	case tea.WindowSizeMsg:
 		m.rows = max(1, v.Height-4)
 		m.width = max(2, v.Width)
 		m.layoutApproval()
+	case diffResult:
+		if m.panel == v.panel {
+			m.panel.title = v.title
+			m.panel.diff.files = v.files
+			m.panel.selectDiff(0)
+		}
 	case modelResult:
 		m.finishModel(v)
 	case clipResult:
@@ -198,6 +323,14 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case completed:
 		if v.turn != m.current {
 			return m, nil
+		}
+		if a := m.restoreAgent; a != nil {
+			a.Messages, a.Checkpoint, a.Stats, a.Saved = m.a.Messages, m.a.Checkpoint, m.a.Stats, m.a.Saved
+			if len(a.Messages) > 0 {
+				_ = a.Messages[0].Set("content", a.Config.System)
+			}
+			*m.a = *a
+			m.restoreAgent = nil
 		}
 		m.thinking = ""
 		if m.turns.Accepts(v.turn) {
@@ -403,6 +536,9 @@ func (m *chat) View() tea.View {
 	if m.panel != nil {
 		return m.pageView()
 	}
+	if m.monitor != nil {
+		return m.monitor.view(m.width)
+	}
 	if opts := m.choices(); len(opts) > 0 || m.nav.searching {
 		return m.choiceView(opts)
 	}
@@ -425,6 +561,9 @@ func (m *chat) View() tea.View {
 		note = "추론 · " + jscompat.Collapse(m.thinking)
 	}
 	line := string(m.draft[:m.cursor]) + "│" + string(m.draft[m.cursor:])
-	return tea.NewView(fmt.Sprintf("%s\n%s\n%s %d건 · F1 홈 · / 명령 · Enter 전송/예약 · Tab 우선 · Esc 중단 · Ctrl+P 보류 · Ctrl+X 취소 · Ctrl+D 종료\n› %s",
-		clean(history), clean(note), status, len(m.turns.Items), clean(line)))
+	hints := fmt.Sprintf("%s %d건 · F1 홈 · / 명령 · Enter 전송/예약 · Tab 우선 · Esc 중단 · Ctrl+P 보류 · Ctrl+X 취소 · Ctrl+D 종료", status, len(m.turns.Items))
+	if m.width > 0 {
+		hints = strings.Join(ui.WrapWords(hints, m.width-1), "\n")
+	}
+	return tea.NewView(fmt.Sprintf("%s\n%s\n%s\n› %s", clean(history), clean(note), hints, clean(line)))
 }

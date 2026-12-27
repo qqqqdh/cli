@@ -97,6 +97,11 @@ func (r *Run) patch(ctx context.Context, name string) (string, error) {
 	if _, err := git(ctx, dir, "", append([]string{"add", "-A"}, paths...)...); err != nil {
 		return "", err
 	}
+	return r.staged(ctx, name, paths)
+}
+
+func (r *Run) staged(ctx context.Context, name string, paths []string) (string, error) {
+	dir := r.path(name)
 	diff, err := git(ctx, dir, "", append([]string{"diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", r.state.Base}, paths...)...)
 	if err != nil {
 		return "", err
@@ -138,6 +143,8 @@ func (r *Run) Finish(ctx context.Context) error {
 	if !r.opt.Confirm("수동 해결 확인 · "+r.state.Current, "") {
 		return context.Canceled
 	}
+	// The last conflict goes straight to Review without another patch to set this status.
+	r.state.Status = "통합 중"
 	r.state.Remaining = r.state.Remaining[1:]
 	return r.integrate(ctx)
 }
@@ -155,6 +162,9 @@ func (r *Run) resolved(ctx context.Context) error {
 
 // Apply uses the reviewed bytes on stdin, never a mutable patch file.
 func (r *Run) Apply(ctx context.Context, choose func(string) string) error {
+	if r.Status() == "적용 대기" && r.reviewed == "" {
+		return errors.New("재시작 후 /team review " + filepath.Base(r.dir) + " 로 다시 검토하세요.")
+	}
 	if r.state.Status != "적용 대기" || r.reviewed == "" {
 		return errors.New("검토 완료된 작업만 적용할 수 있습니다.")
 	}

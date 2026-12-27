@@ -98,7 +98,7 @@ func (st *Store) Save(s Session) error {
 		_ = s.Doc.Set("title", jscompat.Cut(jscompat.Collapse(msgs[first].Get("content").Text()), 80))
 	}
 	dir := st.home.Sessions()
-	if err := privateDirectory(dir); err != nil {
+	if err := PrivateDirectory(dir); err != nil {
 		return err
 	}
 	file := filepath.Join(dir, s.ID()+".json")
@@ -178,7 +178,7 @@ func archiveOlder(dir string, limit int, eligible func(string) bool) error {
 		return nil
 	}
 	archive := filepath.Join(dir, "archive")
-	if err := privateDirectory(archive); err != nil {
+	if err := PrivateDirectory(archive); err != nil {
 		return err
 	}
 	for _, f := range files[limit:] {

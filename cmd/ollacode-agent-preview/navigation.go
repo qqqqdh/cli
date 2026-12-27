@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -12,10 +13,13 @@ import (
 )
 
 type page struct {
+	diff         *diffView
 	title, topic string
 	help         bool
 	pick         func(int)
 	confirm      func() tea.Cmd
+	decline      func()
+	split        func()
 	confirmLabel string
 	filter       string
 	change       *editor
@@ -37,15 +41,37 @@ func (m *chat) pageSize() int {
 }
 func (m *chat) pageLines() []string {
 	p, w := m.panel, m.cols()
+	if d := p.diff; d != nil && p.lines != nil {
+		if d.width != w {
+			d.rows, d.hunks = d.rows[:0], d.hunks[:0]
+			start := 0
+			for i, line := range p.lines {
+				if strings.HasPrefix(line, "@@ ") {
+					d.rows = append(d.rows, wrapCode(p.lines[start:i], w)...)
+					d.hunks = append(d.hunks, len(d.rows))
+					start = i
+				}
+			}
+			d.rows = append(d.rows, wrapCode(p.lines[start:], w)...)
+			d.width = w
+		}
+		return d.rows
+	}
+	if p.decline != nil {
+		return wrapCode(p.lines, w)
+	}
 	if e := p.change; e != nil {
 		return editLines(e.file, e.before, e.after, w+1)
 	}
 	if p.help {
 		rows := guide(w, p.topic, true)
 		if p.topic == "" {
-			rows = append([]string{"· 미지원   /sessions 별도 지원"}, rows...)
+			rows = append([]string{"Go 미리보기 · /sessions 별도 지원"}, rows...)
 		} else if c := lookup(strings.TrimPrefix(p.topic, "/")); c != nil {
 			switch c.name {
+			case "team":
+				rows = append(rows, ui.WrapWords("/team ask ID 모델 질문\n/team verify ID 테스트파일\n/team isolated ID 테스트파일", w)...)
+				rows = append(rows, ui.WrapWords("/team show ID\n/team monitor ID\n/team resume ID\n/team reassign ID 기존모델 새모델 추가지시\n/team finish ID\n/team review ID\nTab 전환 · D 변경 · I 지시 · P 우선 요청", w)...)
 			case "resume", "recover", "sessions":
 				rows = append(rows, "--save · /sessions · /resume ID · /recover 번호")
 			case "archive":
@@ -85,15 +111,33 @@ func (m *chat) pageView() tea.View {
 	rows := m.pageLines()
 	n := m.pageSize()
 	top := min(m.panel.top, max(0, len(rows)-n))
+	if m.panel.diff != nil {
+		top = min(m.panel.top, max(0, len(rows)-1))
+	}
 	end := min(top+n, len(rows))
 	title := m.panel.title
+	if d := m.panel.diff; d != nil && len(d.files) > 1 {
+		title = fmt.Sprintf("파일 %d/%d · %s", d.file+1, len(d.files), title)
+	}
 	if m.panel.filter != "" {
 		title += " · 검색 › " + m.panel.topic + "│"
 	}
 	out := []string{title}
 	out = append(out, rows[top:end]...)
 	if m.panel.confirm != nil {
-		out = append(out, "Ctrl+Y "+m.panel.confirmLabel+" · Esc 닫기 · PgUp/PgDn")
+		hint := "Ctrl+Y " + m.panel.confirmLabel
+		if m.panel.decline != nil {
+			hint += " · Ctrl+N 제외"
+		}
+		if m.panel.split != nil {
+			hint += " · H 구간 선택"
+		}
+		if d := m.panel.diff; d != nil && len(d.files) > 1 {
+			hint = "Ctrl+Y 전체 승인 · Tab 파일 · Ctrl+N 거부"
+		}
+		out = append(out, hint+" · Esc 닫기 · PgUp/PgDn")
+	} else if m.panel.diff != nil {
+		out = append(out, fmt.Sprintf("Tab 파일 · N/P 변경 · Esc 닫기 · %d/%d", end, len(rows)))
 	} else {
 		out = append(out, fmt.Sprintf("Esc 닫기 · %d/%d · PgUp/PgDn", end, len(rows)))
 	}
@@ -115,8 +159,19 @@ func (m *chat) pickerView() tea.View {
 }
 
 func (m *chat) renderLines(lines []string) tea.View {
+	colorDiff := m.panel != nil && m.panel.diff != nil && os.Getenv("NO_COLOR") == ""
 	for i, s := range lines {
 		lines[i] = ui.Fit(clean(s), m.cols())
+		if colorDiff && i > 0 && i < len(lines)-1 {
+			switch {
+			case strings.HasPrefix(s, "+"):
+				lines[i] = "\x1b[32m" + lines[i] + "\x1b[0m"
+			case strings.HasPrefix(s, "-"):
+				lines[i] = "\x1b[31m" + lines[i] + "\x1b[0m"
+			case strings.HasPrefix(s, "@@"):
+				lines[i] = "\x1b[36m" + lines[i] + "\x1b[0m"
+			}
+		}
 	}
 	return tea.NewView(strings.Join(lines, "\n"))
 }
@@ -127,13 +182,12 @@ func (m *chat) pageKey(k string) bool {
 		p.pick(p.top)
 		return true
 	}
-	if k == "esc" || k == "enter" || k == "q" || k == "ctrl+c" {
+	if k == "esc" || k == "enter" || k == "q" || k == "ctrl+c" || k == "ctrl+d" || k == "ctrl+x" {
+		if d := m.panel.diff; d != nil {
+			d.cancel()
+		}
 		m.panel = nil
-		return true
-	}
-	if k == "ctrl+d" || k == "ctrl+x" {
-		m.panel = nil
-		return false
+		return k != "ctrl+d" && k != "ctrl+x"
 	}
 	p, n := m.panel, m.pageSize()
 	var last int
@@ -141,6 +195,30 @@ func (m *chat) pageKey(k string) bool {
 		last = len(p.lines) - 1
 	} else {
 		last = max(0, len(m.pageLines())-n)
+	}
+	if d := p.diff; d != nil && len(d.files) > 0 {
+		last = max(last, len(d.rows)-1)
+		switch k {
+		case "tab", "shift+tab":
+			step := 1
+			if k == "shift+tab" {
+				step = -1
+			}
+			p.selectDiff(d.file + step)
+			return true
+		case "n", "N":
+			i, _ := slices.BinarySearch(d.hunks, p.top+1)
+			if i < len(d.hunks) {
+				p.top = d.hunks[i]
+			}
+			return true
+		case "p", "P":
+			i, _ := slices.BinarySearch(d.hunks, p.top)
+			if i > 0 {
+				p.top = d.hunks[i-1]
+			}
+			return true
+		}
 	}
 	p.top = min(p.top, last)
 	switch k {
@@ -156,6 +234,9 @@ func (m *chat) pageKey(k string) bool {
 		p.top = 0
 	case "end":
 		p.top = last
+		if p.diff != nil {
+			p.top = max(0, len(p.diff.rows)-n)
+		}
 	}
 	p.top = max(0, min(last, p.top))
 	return true

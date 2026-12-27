@@ -149,10 +149,7 @@ func grep(cwd string, a args, _ bool) (*Prepared, error) {
 			if err != nil {
 				return err
 			}
-			rel, err := filepath.Rel(cwd, t.Path())
-			if err != nil {
-				return err
-			}
+			rel := t.Rel
 			for i, line := range linesOf(text) {
 				if len(hits) >= limit {
 					break
@@ -170,8 +167,8 @@ func grep(cwd string, a args, _ bool) (*Prepared, error) {
 			}
 			return nil
 		}
-		// The real path has to be inside the folder as the user named it.
-		if _, err := permission.SafePath(cwd, t.Path()); err != nil {
+		// Both paths must use the same spelling of the resolved workspace.
+		if _, err := permission.SafePath(t.Base, t.Path()); err != nil {
 			return Output{Text: "No matches"}, nil
 		}
 		if err := visit(t); err != nil {

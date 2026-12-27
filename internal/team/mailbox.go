@@ -2,8 +2,10 @@ package team
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -225,7 +227,7 @@ func (m *mailbox) sync() error {
 			if !ok || !strings.HasPrefix(target, "@") || strings.ContainsAny(body, "\r\u2028\u2029") {
 				continue
 			}
-			if err := m.deliver(name+row, name, target[1:], body); err != nil {
+			if err := m.deliver(fmt.Sprintf("%x", sha256.Sum256([]byte(name+row))), name, target[1:], body); err != nil {
 				return err
 			}
 		}

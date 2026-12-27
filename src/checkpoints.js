@@ -14,7 +14,12 @@ export function checkpoint(cwd,arg='list') {
   if(!save){
     if(!fs.existsSync(snapshot)) throw Error('체크포인트를 찾지 못했습니다.');
     const out=path.join(storage(cwd,'recovered'),id+'-'+randomUUID().slice(0,8));
-    fs.cpSync(snapshot,out,{recursive:true,errorOnExist:true,force:false});
+    // Node 22.24 on Windows can crash in the unfiltered native copy on Korean paths.
+    fs.cpSync(snapshot,out,{recursive:true,errorOnExist:true,force:false,filter(file){
+      const stat=fs.lstatSync(file);
+      if(!stat.isDirectory()&&!stat.isFile())throw Error('체크포인트 링크 또는 특수 파일 거부');
+      return true;
+    }});
     return out;
   }
   const git=(...args)=>execFileSync('git',args,{cwd,windowsHide:true,encoding:'utf8',maxBuffer:32*1024*1024});

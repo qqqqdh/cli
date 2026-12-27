@@ -50,9 +50,8 @@ type session struct {
 	closing context.Context
 	stop    context.CancelFunc
 
-	calls    sync.WaitGroup
-	mu       sync.Mutex
-	progress map[string]func(Progress)
+	calls sync.WaitGroup
+	mu    sync.Mutex
 }
 
 var tokens atomic.Int64
@@ -60,7 +59,7 @@ var tokens atomic.Int64
 func open(ctx context.Context, cfg *jscompat.Value, diagnostic *tail) (*session, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, connectTimeout, errTimeout)
 	defer cancel()
-	s := &session{tap: &tap{calls: map[string]*request{}, results: map[string]json.RawMessage{}}, progress: map[string]func(Progress){}}
+	s := &session{tap: &tap{calls: map[string]*request{}, results: map[string]json.RawMessage{}}}
 	s.closing, s.stop = context.WithCancel(context.Background())
 	transport, err := s.transport(cfg, diagnostic)
 	if err != nil {
@@ -68,14 +67,6 @@ func open(ctx context.Context, cfg *jscompat.Value, diagnostic *tail) (*session,
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "ollacode", Version: "0.4.0"}, &sdk.ClientOptions{
 		Capabilities: &sdk.ClientCapabilities{},
-		ProgressNotificationHandler: func(_ context.Context, r *sdk.ProgressNotificationClientRequest) {
-			s.mu.Lock()
-			f := s.progress[fmt.Sprint(r.Params.ProgressToken)]
-			s.mu.Unlock()
-			if f != nil {
-				f(Progress{r.Params.Progress, r.Params.Total, r.Params.Message})
-			}
-		},
 	})
 	s.ClientSession, err = client.Connect(ctx, &sdk.LoggingTransport{Transport: transport, Writer: s.tap}, &sdk.ClientSessionOptions{ProtocolVersion: protocolVersion})
 	if err != nil {
@@ -358,18 +349,15 @@ func (s *session) send(ctx context.Context, timeout time.Duration, progress func
 	}
 	s.calls.Add(1)
 	defer s.calls.Done()
-	s.progress[token] = func(p Progress) {
+	s.mu.Unlock()
+	// Observe wire order. SDK notification callbacks may run after the final reply.
+	s.tap.watch(token, func(p Progress) {
 		timer.Reset(timeout)
 		if progress != nil {
 			progress(p)
 		}
-	}
-	s.mu.Unlock()
-	s.tap.watch(token)
+	})
 	typed, err := f(ctx, sdk.Meta{"progressToken": token})
-	s.mu.Lock()
-	delete(s.progress, token)
-	s.mu.Unlock()
 	if err != nil && s.closing.Err() != nil && s.process == nil {
 		s.tap.cancelled(token, time.Second)
 	}
@@ -446,15 +434,16 @@ type tap struct {
 }
 
 type request struct {
+	progress  func(Progress)
 	id        string
 	cancelled chan struct{} // closed when the server has been told
 	once      sync.Once
 }
 
-func (t *tap) watch(token string) {
+func (t *tap) watch(token string, progress func(Progress)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.calls[token] = &request{cancelled: make(chan struct{})}
+	t.calls[token] = &request{cancelled: make(chan struct{}), progress: progress}
 }
 
 // cancelled waits until the server has been told that the call is cancelled. The SDK
@@ -493,6 +482,8 @@ func (t *tap) Write(line []byte) (int, error) {
 		Method string          `json:"method"`
 		Result json.RawMessage `json:"result"`
 		Params struct {
+			Token any `json:"progressToken"`
+			Progress
 			RequestID json.RawMessage `json:"requestId"`
 			Meta      struct {
 				Token any `json:"progressToken"`
@@ -514,8 +505,14 @@ func (t *tap) Write(line []byte) (int, error) {
 			}
 		}
 	} else if text, ok := bytes.CutPrefix(line, []byte("read: ")); ok {
-		if json.Unmarshal(text, &m) == nil && len(m.Result) > 0 { // the answer may be logged before the request
-			t.results[string(m.ID)] = m.Result
+		if json.Unmarshal(text, &m) == nil {
+			if len(m.Result) > 0 {
+				t.results[string(m.ID)] = m.Result
+			} else if m.Method == "notifications/progress" {
+				if c := t.calls[fmt.Sprint(m.Params.Token)]; c != nil {
+					c.progress(m.Params.Progress)
+				}
+			}
 		}
 	}
 	return len(line), nil

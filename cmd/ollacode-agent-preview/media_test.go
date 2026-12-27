@@ -147,7 +147,7 @@ func TestDraftImages(t *testing.T) {
 
 func TestLocalMentionVision(t *testing.T) {
 	if os.Getenv("OLLACODE_TEST_VISION") != "1" {
-		t.Skip("requires local llama3.1:8b and qwen3-vl:4b-instruct")
+		t.Skip("requires local llama3.1:8b and qwen3-vl:4b-instruct or OLLACODE_TEST_VISION_MODEL")
 	}
 	h, dir := config.Home(t.TempDir()), t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -160,7 +160,12 @@ func TestLocalMentionVision(t *testing.T) {
 	}
 	put(t, filepath.Join(dir, "square.png"), b.String())
 	put(t, filepath.Join(dir, "number.txt"), "4827")
-	args := []string{"--model", "llama3.1:8b", "--vision-model", "qwen3-vl:4b-instruct", "--mentions", "-p", "Reply with only the English color of the solid square in @square.png and the exact number from @number.txt"}
+	args := []string{"--model", "llama3.1:8b", "--mentions", "-p", "Reply with only the English color of the solid square in @square.png and the exact number from @number.txt"}
+	if model := os.Getenv("OLLACODE_TEST_VISION_MODEL"); model != "" {
+		put(t, h.UserConfig(), fmt.Sprintf(`{"visionModel":%q}`, model))
+	} else {
+		args = append(args, "--vision-model", "qwen3-vl:4b-instruct")
+	}
 	code := run(ctx, h, dir, "http://127.0.0.1:11434", args, &out, &diag)
 	if code != 0 || !strings.Contains(strings.ToLower(out.String()), "red") || !strings.Contains(out.String(), "4827") {
 		t.Fatalf("want red and fixture number, status %d, %s", code, diag.String())

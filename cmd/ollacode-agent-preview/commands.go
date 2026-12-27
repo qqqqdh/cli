@@ -17,17 +17,16 @@ func (m *chat) dispatch(text string) (tea.Cmd, error) {
 	if text == "/" {
 		text = "/help"
 	}
-	name, arg := text[1:], ""
-	if i := strings.IndexFunc(name, jscompat.IsSpace); i >= 0 {
-		arg = jscompat.Trim(name[i:])
-		name = name[:i]
-	}
+	name, arg := splitArg(text[1:])
 	c := lookup(name)
 	if c == nil {
 		return nil, errors.New("명령을 찾을 수 없습니다. /help 에서 목록을 확인하세요.")
 	}
 	if c.run == nil {
 		return nil, fmt.Errorf("/%s · Go 미리보기 미지원 · /help %s", name, name)
+	}
+	if m.ext != nil && m.ext.source != "ollama" && (name == "model" || name == "models" || name == "compact" || name == "think" || name == "image") {
+		return nil, errors.New("로컬 모델 전용 명령입니다. /provider ollama 로 전환하세요.")
 	}
 	if arg != "" {
 		switch name {
@@ -39,6 +38,9 @@ func (m *chat) dispatch(text string) (tea.Cmd, error) {
 }
 
 func localCommand(m *chat, name, arg string) (tea.Cmd, error) {
+	if m.ext != nil && m.ext.source != "ollama" && (name == "recover" || name == "resume" || name == "archive") {
+		return nil, errors.New("저장된 대화가 외부에 전송되지 않도록 /provider ollama 로 전환 후 복구하세요.")
+	}
 	if m.media != nil && len(m.media.staged) > 0 && arg != "" && name == "recover" {
 		return nil, errors.New("대화 전환 전에 Ctrl+G로 대기 이미지를 제거하세요.")
 	}
@@ -135,7 +137,11 @@ func (m *chat) state() string {
 func (m *chat) summary() []string {
 	lines := []string{fmt.Sprintf("%s · 예약 %d건", m.state(), len(m.turns.Items))}
 	if m.a != nil {
-		lines = append(lines, "Ollama · "+m.a.Model, fmt.Sprintf("문맥 한도 %d · 도구 %d개", m.a.Config.NumCtx, len(m.a.Tools)))
+		model := "Ollama · " + m.a.Model
+		if m.ext != nil && m.ext.source != "ollama" {
+			model = m.ext.source + " · " + m.ext.cfg.Get("providerModels").Get(m.ext.source).Text()
+		}
+		lines = append(lines, model, fmt.Sprintf("문맥 한도 %d · 도구 %d개", m.a.Config.NumCtx, len(m.a.Tools)))
 		// The worker owns message history and accounting during a turn.
 		if m.current == nil {
 			lines = append(lines, fmt.Sprintf("누적 토큰 · 입력 %d · 출력 %d", m.a.Stats.Input, m.a.Stats.Output))
@@ -192,7 +198,7 @@ func showCommand(m *chat, name, arg string) (tea.Cmd, error) {
 			lines = append(lines, m.note)
 		}
 		if name == "status" {
-			lines = append(lines, "제한 모드 · 로컬 Ollama · MCP 미연결")
+			lines = append(lines, m.extensionStatus())
 		}
 	case "changes":
 		if arg != "" {
@@ -211,8 +217,19 @@ func showCommand(m *chat, name, arg string) (tea.Cmd, error) {
 			lines = append(lines, m.media.home.UserConfig())
 		}
 	case "tools":
+		if m.ext != nil && m.current == nil && !m.ext.fast && m.ext.mode != "설계" {
+			for key, f := range m.ext.pins {
+				if strings.Contains(strings.ToLower(key), strings.ToLower(arg)) {
+					lines = append(lines, key+" · "+f.Tool.Description)
+				}
+			}
+			slices.Sort(lines)
+		}
 		if m.a != nil {
 			for _, t := range m.a.Tools {
+				if m.ext != nil && m.ext.mode == "설계" && t.Name != "read_file" {
+					continue
+				}
 				s := t.Name + " · " + t.Description
 				if strings.Contains(strings.ToLower(s), strings.ToLower(arg)) {
 					lines = append(lines, s)

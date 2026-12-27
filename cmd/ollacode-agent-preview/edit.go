@@ -18,10 +18,12 @@ import (
 
 // Only the active worker edits. The UI can undo only after it has drained.
 type editor struct {
-	home          config.Home
-	dir, file     string
-	last          *agent.Turn
-	before, after string
+	turnStart, rewindAt int
+	auto                bool
+	home                config.Home
+	dir, file           string
+	last                *agent.Turn
+	before, after       string
 }
 
 func editTools(file string) []agent.Tool {
@@ -118,14 +120,16 @@ func (e *editor) executor(turn *agent.Turn, send func(tea.Msg)) func(context.Con
 		if e.last == turn && before != e.after {
 			return fail("같은 요청을 처리하는 동안 외부에서 파일이 변경되었습니다.")
 		}
-		req := &approval{turn, e.file, before, after, make(chan bool, 1)}
-		send(req)
-		select {
-		case <-ctx.Done():
-			return fail(ctx.Err().Error())
-		case yes := <-req.answer:
-			if !yes {
-				return fail("사용자가 편집을 거부했습니다.")
+		if !e.auto {
+			req := &approval{turn, e.file, before, after, make(chan bool, 1)}
+			send(req)
+			select {
+			case <-ctx.Done():
+				return fail(ctx.Err().Error())
+			case yes := <-req.answer:
+				if !yes {
+					return fail("사용자가 편집을 거부했습니다.")
+				}
 			}
 		}
 		if err := e.check(name); err != nil {
@@ -137,6 +141,7 @@ func (e *editor) executor(turn *agent.Turn, send func(tea.Msg)) func(context.Con
 		}
 		// A cancellation after the write must not lose the undo record.
 		if e.last != turn {
+			e.rewindAt = e.turnStart
 			e.before, e.last = before, turn
 		}
 		e.after = after
@@ -177,7 +182,6 @@ func (m *chat) layoutApproval() {
 }
 
 func editLines(file, before, after string, cols int) []string {
-	var rows []string
 	line := 1
 	for {
 		x, b, ok := strings.Cut(before, "\n")
@@ -198,15 +202,20 @@ func editLines(file, before, after string, cols int) []string {
 		}
 	}
 
-	for _, s := range []string{
+	return wrapCode([]string{
 		fmt.Sprintf("파일 %s · %d행부터", strconv.Quote(file), line),
 		"변경 전 " + strconv.Quote(before[:endB]),
 		"변경 후 " + strconv.Quote(after[:endA]),
-	} {
+	}, cols-1)
+}
+
+func wrapCode(lines []string, columns int) []string {
+	var rows []string
+	for _, s := range lines {
 		g := uniseg.NewGraphemes(s)
 		start, width := 0, 0
 		for g.Next() {
-			if width > 0 && width+g.Width() > max(2, cols-1) {
+			if width > 0 && width+g.Width() > max(2, columns) {
 				pos, _ := g.Positions()
 				rows = append(rows, s[start:pos])
 				start, width = pos, 0

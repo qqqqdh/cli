@@ -75,11 +75,22 @@ func run(args []string) error {
 		}
 		return nil
 	case "test":
+		bin, err := filepath.Abs("bin/ollacode.exe")
+		if err != nil {
+			return err
+		}
+		if err = entry(bin); err != nil {
+			return err
+		}
+		c := exec.Command("go", "test", "./...")
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		return c.Run()
+	case "legacy":
 		return tests()
 	case "check":
 		return check()
 	default:
-		return errors.New("go run ./scripts [build|--all|--ui|pack|release|test|check]")
+		return errors.New("go run ./scripts [build|--all|--ui|pack|release|test|legacy|check]")
 	}
 }
 
@@ -142,11 +153,7 @@ func tests() error {
 	if err != nil || len(files) == 0 {
 		return errors.New("missing JS regression tests")
 	}
-	bin, err := filepath.Abs("bin/ollacode.exe")
-	if err != nil {
-		return err
-	}
-	result := entry(bin)
+	var result error
 	for _, file := range files {
 		fmt.Println("Testing", file)
 		if err := node(4*time.Minute, file); err != nil {

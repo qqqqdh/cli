@@ -34,16 +34,15 @@ jobs:
       - name: Replay Windows terminal input under CPU load
         if: runner.os == 'Windows' && matrix.node == 24
         run: |
-          npm ci --prefix ui-check
           go build -o bin/ollacode.exe ./cmd/ollacode-agent-preview
           go build -o ui-check/preview.exe ./cmd/ollacode-ui-preview
-          node ui-check/paste.mjs
-          node ui-check/paste.mjs --cli
-          node --input-type=module -e "import {Worker} from 'node:worker_threads'; const load=new Worker('for(;;){}',{eval:true}); load.unref(); await import('./ui-check/run.mjs')"
+          go test -v -count=1 ./ui-check -args -replay paste
+          go test -v -count=1 ./ui-check -args -replay cli
+          go test -v -count=1 ./ui-check -args -replay load
       - name: Compare with the 2.0.22 baseline
         run: npm run test:diff
       - run: npm run check
-      - run: node scripts/restart-test.js
+      - run: npm run test:restart
       - run: npm run verify
         env:
           OLLACODE_SOAK_TURNS: ${{ github.event_name == 'schedule' && '10000' || '1000' }}

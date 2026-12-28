@@ -4,9 +4,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -56,6 +58,26 @@ func run() error {
 		return err
 	}
 	defer engine.Close()
+	if ack := os.Getenv("OLLACODE_UI_ACK"); ack != "" && trace != nil {
+		engine.WaitFrame = func(ctx context.Context, step int) {
+			deadline := time.NewTimer(15 * time.Second)
+			defer deadline.Stop()
+			tick := time.NewTicker(5 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-deadline.C:
+					return
+				case <-tick.C:
+					if data, err := os.ReadFile(ack); err == nil && string(data) == strconv.Itoa(step) {
+						return
+					}
+				}
+			}
+		}
+	}
 	screen := ui.NewScreen(engine)
 	program := ui.New(screen, trace)
 	go engine.Forward(func(e preview.Event) { program.Send(e) })

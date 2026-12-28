@@ -6,7 +6,9 @@
 
 대화형 터미널에서는 인수 없이 채팅을 시작한다. 단발 요청에 파일 내용을 전달할 때는 `--file`로 명시한다. JS 도구 호출 루프를 사용하는 이전 동작은 비교용 `test/legacy.mjs`에 남겨 두며 npm 패키지에 포함하지 않는다.
 
-Windows에서는 일반 `go build -o bin/ollacode.exe ./cmd/ollacode-agent-preview`도 입력 버퍼를 독립적으로 소유하는 VT 입력 경로를 사용한다. 임시 모듈 사본이나 별도 패치가 필요 없다. UI 재현은 `npm ci --prefix ui-check`, `go build -o ui-check/preview.exe ./cmd/ollacode-ui-preview`, `node ui-check/paste.mjs`, `node ui-check/paste.mjs --cli` 순서로 실행한다.
+Windows에서는 일반 `go build -o bin/ollacode.exe ./cmd/ollacode-agent-preview`도 입력 버퍼를 독립적으로 소유하는 VT 입력 경로를 사용한다. 임시 모듈 사본이나 별도 패치가 필요 없다. UI 재현은 `go build -o ui-check/preview.exe ./cmd/ollacode-ui-preview` 후 `go test -v -count=1 ./ui-check -args -replay full`로 실행한다. full 대신 load는 CPU 부하, paste와 cli는 프리뷰와 실제 CLI의 장문 붙여넣기를 검사한다. 프레임별 응답 확인을 켠 모의 출력 검사는 화면 누락을 검출하며 실제 모델의 출력 속도를 측정하지 않는다.
+
+`npm test`는 Go 실행 파일과 Go 회귀 테스트를 실행한다. `npm run test:legacy`는 구 JS API 전용 테스트를 보존한다. `npm run verify`는 양쪽과 Go 성능·장시간 검사를 실행한다. 차등 검사에서 Node는 JS 모듈과 시나리오 콜백을 호출하며 Go가 격리·분배·스냅샷·비교를 담당한다.
 
 `go run ./scripts pack`은 Go만 사용해 압축 파일과 체크섬을 만든다. `go run ./scripts release`는 추가로 현재 플랫폼에서 npm 설치를 검증한다. `go run ./test/diff`는 기존 JS 동작과 비교하며 Node와 npm ci로 준비한 의존성이 필요하다.
 

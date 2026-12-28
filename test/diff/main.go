@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -60,45 +61,165 @@ func output(name string, args ...string) ([]byte, error) {
 	return c.Output()
 }
 
-type progress struct{ timer *time.Timer }
+type scenario struct {
+	Name   string
+	Config *string
+}
 
-func (p progress) Write(b []byte) (int, error) { p.timer.Reset(150 * time.Second); return len(b), nil }
-func (t tree) worker(name string, args ...string) ([]row, error) {
+func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error) {
 	cwd, env, err := t.box(name)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", args...)
+	cmd := exec.CommandContext(ctx, "node", filepath.Join(t.here, "reference.mjs"), t.dir)
 	cmd.Dir, cmd.Env, cmd.Stderr = cwd, env, os.Stderr
-	timer := time.AfterFunc(90*time.Second, cancel)
+	timer := time.AfterFunc(150*time.Second, cancel)
 	defer timer.Stop()
+	var fixtures []row
 	if name == "cli" {
 		data, err := os.ReadFile(filepath.Join(t.tmp, "help"))
 		if err != nil {
 			return nil, err
 		}
 		cmd.Env = append(env, "FAKE_HELP="+string(data), "PATH="+filepath.Join(t.tmp, "fakebin")+string(os.PathListSeparator)+os.Getenv("PATH"))
-	} else {
-		timer.Reset(150 * time.Second)
-		cmd.Stdout = progress{timer}
+		data, err = os.ReadFile(filepath.Join(t.here, "cli-fixtures.json"))
+		if err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(data, &fixtures); err != nil || len(fixtures) == 0 {
+			return nil, errors.New("missing CLI fixtures")
+		}
+		timer.Reset(90 * time.Second)
 	}
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%s %s: %w", t.kind, name, err)
-	}
-	var rows []row
-	b, err := os.ReadFile(filepath.Join(cwd, "result.json"))
+	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(b, &rows); err != nil {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
 		return nil, err
 	}
-	return rows, nil
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			cmd.Wait()
+		}
+	}()
+	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
+	var rows []row
+	call := func(req row) (row, error) {
+		if err := enc.Encode(req); err != nil {
+			return nil, err
+		}
+		var v row
+		if err := dec.Decode(&v); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", t.kind, name, err)
+		}
+		return v, nil
+	}
+	for _, f := range fixtures {
+		v, err := call(row{"fixture": f})
+		if err != nil {
+			return nil, err
+		}
+		if v["name"] != f["name"] {
+			return nil, errors.New("CLI fixture mismatch")
+		}
+		rows = append(rows, v)
+	}
+	dir := filepath.Join(cwd, "case")
+	home := filepath.Join(filepath.Dir(cwd), "home")
+	cfg := filepath.Join(home, ".ollacode", "config.json")
+	for _, i := range indices {
+		timer.Reset(150 * time.Second)
+		if err = os.RemoveAll(dir); err != nil {
+			return nil, err
+		}
+		if err = os.Mkdir(dir, 0700); err != nil {
+			return nil, err
+		}
+		if err = os.Remove(cfg); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		if c := cases[i].Config; c != nil {
+			if err = os.MkdirAll(filepath.Dir(cfg), 0700); err != nil {
+				return nil, err
+			}
+			if err = os.WriteFile(cfg, []byte(*c), 0600); err != nil {
+				return nil, err
+			}
+		}
+		v, err := call(row{"index": i})
+		if err != nil {
+			return nil, err
+		}
+		if v["name"] != cases[i].Name {
+			return nil, fmt.Errorf("case %d mismatch", i)
+		}
+		if v["files"], err = snapshot(dir); err != nil {
+			return nil, err
+		}
+		if _, err = call(row{"undo": true}); err != nil {
+			return nil, err
+		}
+		if v["undone"], err = snapshot(dir); err != nil {
+			return nil, err
+		}
+		v["screen"] = ansi.ReplaceAllString(spinner.ReplaceAllString(v["screen"].(string), ""), "")
+		rows = append(rows, v)
+	}
+	if err = in.Close(); err != nil {
+		return nil, err
+	}
+	if err = cmd.Wait(); err != nil {
+		return nil, err
+	}
+	if name == "cli" {
+		return rows, nil
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	text := string(data)
+	for _, p := range [][2]string{{dir, "<CWD>"}, {cwd, "<PROJECT>"}, {home, "<HOME>"}, {filepath.Dir(cwd), "<BOX>"}} {
+		escaped, _ := json.Marshal(p[0])
+		text = strings.ReplaceAll(text, string(escaped[1:len(escaped)-1]), p[1])
+		text = strings.ReplaceAll(text, filepath.ToSlash(p[0]), p[1])
+	}
+	err = json.Unmarshal([]byte(text), &rows)
+	return rows, err
 }
-func (t tree) tools(i string, n, offset int) ([]row, error) {
-	return t.worker("tools-"+i, filepath.Join(t.here, "worker.mjs"), t.dir, filepath.Join(t.here, "scenarios.mjs"), i, strconv.Itoa(n), strconv.Itoa(offset))
+
+var spinner = regexp.MustCompile("\\r[^\\r\\n]*")
+var ansi = regexp.MustCompile("\\x1b\\[[0-9;?]*[A-Za-z]")
+
+func snapshot(dir string) (map[string]string, error) {
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = fmt.Sprintf("%x", sha256.Sum256(b))
+		return nil
+	})
+	return files, err
 }
 
 func result(r row) string {
@@ -158,13 +279,17 @@ func run(save bool) error {
 		return err
 	}
 	here := filepath.Join(root, "test", "diff")
-	data, err := output("node", filepath.Join(here, "worker.mjs"), "--list", filepath.Join(here, "scenarios.mjs"))
+	data, err := output("node", filepath.Join(here, "reference.mjs"), "--list")
 	if err != nil {
 		return err
 	}
-	var names []string
-	if err = json.Unmarshal(data, &names); err != nil {
+	var cases []scenario
+	if err = json.Unmarshal(data, &cases); err != nil {
 		return err
+	}
+	names := make([]string, len(cases))
+	for i, s := range cases {
+		names[i] = s.Name
 	}
 	offset := slices.Index(names, "shell · 시간 초과")
 	if offset < 0 || offset+1 >= len(names) || names[offset+1] != "shell · 시간 초과 전 출력" {
@@ -177,7 +302,7 @@ func run(save bool) error {
 	trees := []tree{{"js", base, tmp, here}, {"go", root, tmp, here}}
 	reports := [2]report{}
 	for i, t := range trees {
-		probes, e := t.tools("timed", shards, offset)
+		probes, e := t.worker("tools-timed", []int{offset, offset + 1}, cases)
 		if e != nil {
 			return e
 		}
@@ -223,7 +348,15 @@ func run(save bool) error {
 		r := &reports[i]
 		for j := range shards {
 			wg.Go(func() {
-				part, e := t.tools(strconv.Itoa(j), shards, offset)
+				var indices []int
+				for k := j; k < len(names)-2; k += shards {
+					idx := k
+					if idx >= offset {
+						idx += 2
+					}
+					indices = append(indices, idx)
+				}
+				part, e := t.worker("tools-"+strconv.Itoa(j), indices, cases)
 				if e != nil {
 					failures <- e
 					return
@@ -243,7 +376,7 @@ func run(save bool) error {
 		}
 		wg.Go(func() {
 			var e error
-			r.CLI, e = t.worker("cli", filepath.Join(here, "cli-worker.mjs"), t.dir, filepath.Join(here, "cli-fixtures.json"))
+			r.CLI, e = t.worker("cli", nil, nil)
 			if e != nil {
 				failures <- e
 			}

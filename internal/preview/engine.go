@@ -44,11 +44,13 @@ type job struct {
 }
 
 type Engine struct {
-	cwd    string
-	client *coreclient.Client
-	stop   context.CancelFunc
-	ctx    context.Context
-	trace  func(Event)
+	// WaitFrame is set before replay starts to pace simulated output by terminal acknowledgements.
+	WaitFrame func(context.Context, int)
+	cwd       string
+	client    *coreclient.Client
+	stop      context.CancelFunc
+	ctx       context.Context
+	trace     func(Event)
 
 	mu     sync.Mutex
 	active *job
@@ -281,6 +283,10 @@ func (e *Engine) stream(ctx context.Context, j *job) {
 		}
 		e.emit(j, Event{Type: "text", Step: step, Text: parts[step-1]})
 		e.mu.Unlock()
+		if e.WaitFrame != nil {
+			e.WaitFrame(ctx, step)
+			next = time.Now()
+		}
 	}
 	e.finish(j, "success", "green", "  작업 완료 · 50/50")
 }

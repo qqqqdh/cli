@@ -7,6 +7,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {chat} from './chat.mjs';
 import {desktop} from './desktop.mjs';
+import {scenarios} from './scenarios.mjs';
 export const BASELINE='bb10f2f';
 const root=fileURLToPath(new URL('../..',import.meta.url));
 // 네이티브 realpath로 8.3 짧은 이름을 풉니다. 그런 폴더에서는 오류 문구의 경로 표기만 JS와 Go가 다릅니다.
@@ -30,10 +31,17 @@ try{
   const here=path.join(root,'test','diff');
   // 시나리오를 조각으로 나눠 동시에 실행하고 원래 순서로 합칩니다.
   const shards=Math.max(1,Math.min(4,os.availableParallelism()>>1));
-  const part=async(kind,i)=>{const b=box(kind,'tools-'+i);const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs'),String(i),String(shards)],b,'',true);
+  // Run the timed shell alone so concurrent PowerShell startups cannot consume its deadline.
+  const timed=scenarios.findIndex(s=>s.name==='shell · 시간 초과');
+  assert.ok(timed>=0);
+  const part=async(kind,i)=>{const b=box(kind,'tools-'+i);const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs'),String(i),String(shards),String(timed)],b,'',true);
     assert.equal(r.code,0,kind+' 조각 '+i+' '+r.err.slice(-1500)+r.out.slice(-500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
+  const timedJs=await part('js','timed'),timedGo=await part('go','timed');
   const tool=async kind=>{const parts=await Promise.all(Array.from({length:shards},(_,i)=>part(kind,i)));
-    return Array.from({length:parts.reduce((n,p)=>n+p.length,0)},(_,i)=>parts[i%shards][Math.floor(i/shards)]);};
+    const results=Array.from({length:scenarios.length-1},(_,i)=>parts[i%shards][Math.floor(i/shards)]);
+    results.splice(timed,0,...(kind==='js'?timedJs:timedGo));
+    assert.deepEqual(results.map(s=>s.name),scenarios.map(s=>s.name));
+    return results;};
   const exe=process.platform==='win32'?'.exe':'',fake=path.join(tmp,'fakebin');fs.mkdirSync(fake);
   execFileSync('go',['build','-o',path.join(fake,'codex'+exe),'./test/diff/fakecli'],{cwd:root,stdio:'inherit'});
   for(const n of ['claude','agy'])fs.copyFileSync(path.join(fake,'codex'+exe),path.join(fake,n+exe));

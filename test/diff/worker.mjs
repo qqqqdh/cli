@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-const [root,scenarioFile,shard='0',shards='1']=process.argv.slice(2);
+const [root,scenarioFile,shard='0',shards='1',timed='-1']=process.argv.slice(2);
 process.stdout.columns=100;
 const load=n=>import(pathToFileURL(path.join(root,'src',n+'.js')).href);
 const {scenarios}=await import(pathToFileURL(scenarioFile).href);
@@ -12,7 +12,8 @@ const [{Agent},{DEFAULT_CONFIG},{SkillRegistry},{McpManager},{parseToolCall,tool
 const project=process.cwd(),real=process.stdout.write.bind(process.stdout),out=[];
 const tree=dir=>Object.fromEntries(fs.readdirSync(dir,{recursive:true}).map(f=>[f.replaceAll('\\','/'),path.join(dir,f)])
   .filter(([,p])=>fs.lstatSync(p).isFile()).map(([f,p])=>[f,createHash('sha256').update(fs.readFileSync(p)).digest('hex')]).sort());
-for(const s of scenarios.filter((_,i)=>i%shards===+shard)){
+const cases=shard==='timed'?[scenarios[+timed]]:scenarios.filter((_,i)=>i!==+timed).filter((_,i)=>i%shards===+shard);
+for(const s of cases){
   real(s.name+'\n');
   const cwd=path.join(project,'case');
   try{fs.chmodSync(path.join(cwd,'a.txt'),0o666);}catch{} // 읽기 전용 시나리오의 뒷정리

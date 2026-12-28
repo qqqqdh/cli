@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,6 +29,18 @@ import (
 	"github.com/qqqqdh/ollacode/internal/config"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 )
+
+func TestInitializeClosedPipe(t *testing.T) {
+	err := fmt.Errorf("calling %q: %w", "initialize", &os.PathError{Op: "write", Path: "|1", Err: syscall.EPIPE})
+	if got := explain(t.Context(), err); got != errClosed {
+		t.Fatal(got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := explain(ctx, err); got != context.Canceled {
+		t.Fatal(got)
+	}
+}
 
 // The test binary also plays a stdio server. It is written without the SDK so that it
 // can misbehave like real servers do.

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -379,7 +380,8 @@ func explain(ctx context.Context, err error) error {
 	switch {
 	case errors.As(err, &wire):
 		return fmt.Errorf("MCP error %d: %s", wire.Code, wire.Message)
-	case errors.Is(err, io.EOF), errors.Is(err, sdk.ErrConnectionClosed):
+	// A server exiting during initialize can close the writer before the reader sees EOF.
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrClosedPipe), errors.Is(err, syscall.EPIPE), errors.Is(err, sdk.ErrConnectionClosed):
 		return errClosed
 	}
 	return err

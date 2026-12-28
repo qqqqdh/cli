@@ -209,6 +209,11 @@ func (m *chat) submit(priority bool) tea.Cmd {
 }
 
 func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// ConPTY can prefix pasted line feeds with a NUL key record.
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = strings.ReplaceAll(paste.Content, "\x00\n", "\n")
+		msg = paste
+	}
 	if m.task != nil {
 		switch v := msg.(type) {
 		case team.Progress:

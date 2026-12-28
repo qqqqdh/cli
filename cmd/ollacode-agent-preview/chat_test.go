@@ -18,7 +18,7 @@ import (
 func TestLongPasteDraft(t *testing.T) {
 	m := &chat{ctx: t.Context(), width: 100}
 	paste := strings.Repeat("가나다라마바사아자차\n", 1000) + "끝문장"
-	m.Update(tea.PasteMsg{Content: paste})
+	m.Update(tea.PasteMsg{Content: strings.ReplaceAll(paste, "\n", "\x00\n")})
 	if view := m.View().Content; !strings.Contains(view, "끝문장│") || len(view) > 2048 {
 		t.Fatalf("unexpected draft view length %d", len(view))
 	}

@@ -37,6 +37,7 @@ jobs:
           npm ci --prefix ui-check
           node scripts/build-core.mjs --ui
           node ui-check/paste.mjs
+          node ui-check/paste.mjs --cli
           node --input-type=module -e "import {Worker} from 'node:worker_threads'; const load=new Worker('for(;;){}',{eval:true}); load.unref(); await import('./ui-check/run.mjs')"
       - name: Compare with the 2.0.22 baseline
         run: npm run test:diff

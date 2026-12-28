@@ -81,8 +81,9 @@ export async function functional(cols,rows,dir){
     await act('y','❯ y▏','lateYesIsText');
     await act('\x15','❯ ▏','clearLate');
     await cmd('/edit','파일 편집 승인','askResize');
-    r.term.resize(90,26);r.p.resize(90,26);await act('',s=>s.includes('─'.repeat(89))&&s.split('파일 편집 승인').length===2,'approvalSurvivesResize');
-    r.term.resize(cols,rows);r.p.resize(cols,rows);if(!await r.wait(s=>s.includes('─'.repeat(cols-1))&&s.includes('파일 편집 승인'),15000))throw Error(cols+' 승인 창 복구 실패');
+    const approvedSize=(s,w,h)=>s.split('\n').length===h&&s.split('\n').some(l=>l.trimEnd()==='─'.repeat(w-1))&&s.split('파일 편집 승인').length===2;
+    r.term.resize(90,26);r.p.resize(90,26);await act('',s=>approvedSize(s,90,26),'approvalSurvivesResize');
+    r.term.resize(cols,rows);r.p.resize(cols,rows);if(!await r.wait(s=>approvedSize(s,cols,rows),15000))throw Error(cols+' 승인 창 복구 실패');
     r.p.write('yy');await act('','승인 완료','doubleYes');
     await act('\x15','❯ ▏','clearDouble');
     const long='가나다라마바사아자차\n'.repeat(1000)+'끝문장';

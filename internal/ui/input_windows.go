@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"bufio"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,24 +15,33 @@ import (
 // belong to the receiver. The Win32 record reader reuses its backing array.
 type consoleInput struct {
 	io.ReadWriteCloser
-	fd uintptr
+	fd    uintptr
+	mu    sync.Mutex
+	input *bufio.Reader
 }
 
-func (c consoleInput) Fd() uintptr { return c.fd }
+func (c *consoleInput) Fd() uintptr { return c.fd }
 
 // Allow Bubble Tea to cancel its final terminal query even on a silent console.
-func (c consoleInput) Read(b []byte) (int, error) {
-	state, err := windows.WaitForSingleObject(windows.Handle(c.Fd()), 120)
-	if err != nil || state == uint32(windows.WAIT_TIMEOUT) {
-		return 0, err
+func (c *consoleInput) Read(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.input.Buffered() == 0 {
+		state, err := windows.WaitForSingleObject(windows.Handle(c.Fd()), 120)
+		if err != nil || state == uint32(windows.WAIT_TIMEOUT) {
+			return 0, err
+		}
 	}
-	return c.ReadWriteCloser.Read(b)
+	return c.input.Read(b)
 }
 
 func NewProgram(m tea.Model, opts ...tea.ProgramOption) *tea.Program {
 	var mode uint32
 	if windows.GetConsoleMode(windows.Handle(os.Stdin.Fd()), &mode) == nil {
-		opts = append([]tea.ProgramOption{tea.WithInput(consoleInput{os.Stdin, os.Stdin.Fd()})}, opts...)
+		// Read a whole Go console batch (up to 10,000 UTF-16 units) before
+		// polling again. A short read can otherwise strand UTF-8 bytes in os.File.
+		input := &consoleInput{ReadWriteCloser: os.Stdin, fd: os.Stdin.Fd(), input: bufio.NewReaderSize(os.Stdin, 64<<10)}
+		opts = append([]tea.ProgramOption{tea.WithInput(input)}, opts...)
 	}
 	return tea.NewProgram(m, opts...)
 }

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"io"
+	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +149,60 @@ func TestReadEarlierAnswer(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
 	if !strings.Contains(m.View().Content, "last") {
 		t.Fatal("did not return to end")
+	}
+}
+
+func TestScrollbackLimit(t *testing.T) {
+	m := &chat{top: 5, reviewing: true}
+	m.setTranscript("first\nsecond\n" + strings.Repeat("글\n", 5999) + "last")
+	if m.top != 3 || strings.Count(m.transcript, "\n") != 5999 || !strings.HasSuffix(m.transcript, "last") {
+		t.Fatal("scroll position or line limit")
+	}
+	full := strings.Repeat("😀", 500000)
+	m.setTranscript(full + "\n")
+	if m.transcript != full+"\n" {
+		t.Fatal("exact UTF-16 boundary")
+	}
+	m.setTranscript(m.transcript + "끝")
+	if m.transcript != "끝" {
+		t.Fatal("old line retained")
+	}
+}
+
+func TestChatSoak(t *testing.T) {
+	raw := os.Getenv("OLLACODE_SOAK_TURNS")
+	if raw == "" {
+		t.Skip("set OLLACODE_SOAK_TURNS for the native chat replay")
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 10 {
+		t.Fatal("invalid turn count")
+	}
+	m := &chat{ctx: t.Context(), ask: func(turn *agent.Turn, emit func(string, string)) (string, error) {
+		emit("text", "응답 "+turn.Text)
+		return "", nil
+	}}
+	m.send = func(msg tea.Msg) { m.Update(msg) }
+	for i := 1; i <= n; i++ {
+		input := "작업 " + strconv.Itoa(i)
+		m.Update(tea.PasteMsg{Content: input})
+		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd == nil {
+			t.Fatal("missing turn", i)
+		}
+		_, next := m.Update(cmd())
+		if next != nil || m.current != nil || len(m.turns.Items) > 0 || !strings.HasSuffix(m.transcript, "응답 "+input) {
+			t.Fatal("unfinished turn", i)
+		}
+		if i%1000 == 0 || i == n {
+			lines := strings.Count(m.transcript, "\n") + 1
+			if lines > 6000 {
+				t.Fatal("line limit", lines)
+			}
+			var stats runtime.MemStats
+			runtime.ReadMemStats(&stats)
+			t.Logf("turn=%d lines=%d pending=%d heap=%d goroutines=%d", i, lines, len(m.turns.Items), stats.HeapAlloc, runtime.NumGoroutine())
+		}
 	}
 }
 

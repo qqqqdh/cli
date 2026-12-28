@@ -127,7 +127,7 @@ func (m *chat) resumeSession(s session.Session, archive bool) error {
 	m.history.doc = doc
 	a.Messages, a.Checkpoint = messages, point
 	m.resetBranch()
-	m.transcript = session.Markdown(s.Messages())
+	m.setTranscript(session.Markdown(s.Messages()))
 	m.note = "새 대화로 재개 · " + s.ID()
 	return nil
 }

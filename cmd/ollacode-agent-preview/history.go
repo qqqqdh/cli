@@ -89,7 +89,7 @@ func (m *chat) local(text string) error {
 			return err
 		}
 		m.note = "최근 편집을 되돌렸습니다."
-		m.transcript += "\n" + m.note
+		m.setTranscript(m.transcript + "\n" + m.note)
 		notice, _ := jscompat.From(map[string]string{"role": "user", "content": "[Ollacode] The last file edit was undone. Read the file again before editing."})
 		m.a.Messages = append(m.a.Messages, notice)
 		return m.save()

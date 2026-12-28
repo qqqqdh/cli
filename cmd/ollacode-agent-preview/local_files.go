@@ -70,7 +70,7 @@ func (m *chat) localFiles(name, arg string) (tea.Cmd, error) {
 			m.a.Messages = m.a.Messages[:at]
 			m.a.Checkpoint = nil
 			m.retry = nil
-			m.transcript = session.Markdown(m.a.Messages)
+			m.setTranscript(session.Markdown(m.a.Messages))
 			m.note = "파일과 대화를 복원했습니다."
 			if err := m.save(); err != nil {
 				m.note = err.Error()

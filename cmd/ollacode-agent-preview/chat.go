@@ -62,6 +62,30 @@ type chat struct {
 	exitErr          error
 }
 
+// Bound only display history. Search, export and resume use the session messages.
+func (m *chat) setTranscript(text string) {
+	const maxLines, maxUnits = 6000, 1_000_000
+	lines := strings.Count(text, "\n") + 1
+	units := 0
+	if len(text) > maxUnits {
+		units = jscompat.Len(text) - (lines - 1)
+	}
+	original := len(text)
+	for lines > maxLines || units > maxUnits {
+		line, rest, _ := strings.Cut(text, "\n")
+		if units > maxUnits {
+			units -= jscompat.Len(line)
+		}
+		text = rest
+		lines--
+		m.top = max(0, m.top-1)
+	}
+	if len(text) < original/2 {
+		text = strings.Clone(text)
+	}
+	m.transcript = text
+}
+
 func interactive(m *chat, out io.Writer) error {
 	p := tea.NewProgram(m, tea.WithContext(m.ctx), tea.WithOutput(out))
 	m.send = p.Send
@@ -127,10 +151,11 @@ func (m *chat) start() tea.Cmd {
 	if m.editor != nil {
 		m.a.Execute = m.editor.executor(t, m.send)
 	}
+	prefix := "› "
 	if m.transcript != "" {
-		m.transcript += "\n\n"
+		prefix = "\n\n› "
 	}
-	m.transcript += "› " + t.Text + "\n"
+	m.setTranscript(m.transcript + prefix + t.Text + "\n")
 	m.note = ""
 	ask, send, usage := m.ask, m.send, m.usage
 	if m.ext != nil {
@@ -208,7 +233,7 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.note = v.err.Error()
 			} else if v.body != "" && m.commandInput != "" {
 				appendPair(m, m.commandInput, v.body)
-				m.transcript += "\n› " + m.commandInput + "\n" + v.body + "\n"
+				m.setTranscript(m.transcript + "\n› " + m.commandInput + "\n" + v.body + "\n")
 				if err := m.save(); err != nil {
 					m.note = err.Error()
 				}
@@ -313,12 +338,12 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			limit := max(1, min(160, m.cols()/2-4))
 			m.thinking = string(tail[max(0, len(tail)-limit):])
 		case "text":
-			m.transcript += v.text
+			m.setTranscript(m.transcript + v.text)
 			m.note = ""
 		case "busy":
 			m.note = v.text
 		case "warning", "info":
-			m.transcript += "\n" + v.text + "\n"
+			m.setTranscript(m.transcript + "\n" + v.text + "\n")
 		}
 	case completed:
 		if v.turn != m.current {

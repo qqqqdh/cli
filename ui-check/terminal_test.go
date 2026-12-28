@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-
 	"io"
 	"os"
 	"path/filepath"
@@ -72,22 +71,25 @@ func open(t *testing.T, dir string, w, h int, shell string) *terminal {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	cmd := p.CommandContext(ctx, exe)
+	system := filepath.Join(os.Getenv("SystemRoot"), "System32")
 	switch shell {
 	case "cmd":
-		cmd = p.CommandContext(ctx, "cmd.exe", "/d", "/c", "echo BEFORE& \""+exe+"\" & echo AFTER& ping -n 2 127.0.0.1 >nul")
+		script := "@echo off\r\necho BEFORE\r\n\"%OLLACODE_PREVIEW%\"\r\nif errorlevel 1 exit /b 1\r\necho AFTER\r\nping -n 2 127.0.0.1 >nul\r\n"
+		must(t, os.WriteFile(filepath.Join(dir, "replay.cmd"), []byte(script), 0600))
+		cmd = p.CommandContext(ctx, filepath.Join(system, "cmd.exe"), "/d", "/c", "replay.cmd")
 	case "powershell":
-		cmd = p.CommandContext(ctx, "powershell.exe", "-NoProfile", "-Command", "echo BEFORE; & '"+strings.ReplaceAll(exe, "'", "''")+"'; echo AFTER; Start-Sleep 1")
+		cmd = p.CommandContext(ctx, filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "echo BEFORE; & $env:OLLACODE_PREVIEW; if ($LASTEXITCODE) {exit 1}; echo AFTER; Start-Sleep 1")
 	}
 	cmd.Dir = dir
 	for _, s := range os.Environ() {
 		key, _, _ := strings.Cut(s, "=")
 		switch strings.ToUpper(key) {
-		case "TERM", "FORCE_COLOR", "NO_COLOR", "CI", "OLLACODE_UI_TRACE", "OLLACODE_UI_ACK", "HOME", "USERPROFILE":
+		case "TERM", "FORCE_COLOR", "NO_COLOR", "CI", "OLLACODE_UI_TRACE", "OLLACODE_UI_ACK", "HOME", "USERPROFILE", "OLLACODE_PREVIEW":
 			continue
 		}
 		cmd.Env = append(cmd.Env, s)
 	}
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "FORCE_COLOR=1", "HOME="+dir, "USERPROFILE="+dir)
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "FORCE_COLOR=1", "HOME="+dir, "USERPROFILE="+dir, "OLLACODE_PREVIEW="+exe)
 	if shell == "" && *mode != "cli" && *mode != "paste" {
 		r.trace = filepath.Join(dir, "trace.jsonl")
 		r.ack = filepath.Join(dir, "ack")

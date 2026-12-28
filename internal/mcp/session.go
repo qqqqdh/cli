@@ -351,13 +351,9 @@ func (s *session) send(ctx context.Context, timeout time.Duration, progress func
 	s.calls.Add(1)
 	defer s.calls.Done()
 	s.mu.Unlock()
-	// Observe wire order. SDK notification callbacks may run after the final reply.
-	s.tap.watch(token, func(p Progress) {
-		timer.Reset(timeout)
-		if progress != nil {
-			progress(p)
-		}
-	})
+	// The tap sees messages in the order they arrive. The SDK handles notifications in the
+	// background, where the last ones can come after the answer or the end of the server.
+	s.tap.watch(token, func() { timer.Reset(timeout) }, progress)
 	typed, err := f(ctx, sdk.Meta{"progressToken": token})
 	if err != nil && s.closing.Err() != nil && s.process == nil {
 		s.tap.cancelled(token, time.Second)
@@ -365,9 +361,12 @@ func (s *session) send(ctx context.Context, timeout time.Duration, progress func
 	if err != nil && ctx.Err() != nil && progress != nil {
 		s.drain(token)
 	}
+	if err != nil {
+		err = explain(ctx, err) // before a slow callback lets the deadline pass
+	}
 	raw := s.tap.take(token)
 	if err != nil {
-		return nil, explain(ctx, err)
+		return nil, err
 	}
 	if raw == nil {
 		return jscompat.From(typed)
@@ -451,16 +450,37 @@ type tap struct {
 }
 
 type request struct {
-	progress  func(Progress)
+	alive     func()         // called with the lock held for every report
+	progress  func(Progress) // may be nil, may use the session
+	reports   []Progress     // not yet passed to progress
+	busy      bool           // deliver runs
+	delivery  sync.WaitGroup
 	id        string
 	cancelled chan struct{} // closed when the server has been told
 	once      sync.Once
 }
 
-func (t *tap) watch(token string, progress func(Progress)) {
+func (t *tap) watch(token string, alive func(), progress func(Progress)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.calls[token] = &request{cancelled: make(chan struct{}), progress: progress}
+	t.calls[token] = &request{alive: alive, progress: progress, cancelled: make(chan struct{})}
+}
+
+// deliver passes on the reports of one call in order. It holds no lock meanwhile and is
+// not the reader of the SDK, because the callback may wait for another call to the server.
+func (t *tap) deliver(c *request) {
+	for {
+		t.mu.Lock()
+		if len(c.reports) == 0 {
+			c.busy = false
+			t.mu.Unlock()
+			return
+		}
+		p := c.reports[0]
+		c.reports = c.reports[1:]
+		t.mu.Unlock()
+		c.progress(p)
+	}
 }
 
 // cancelled waits until the server has been told that the call is cancelled. The SDK
@@ -475,17 +495,26 @@ func (t *tap) cancelled(token string, limit time.Duration) {
 	}
 }
 
+// take ends the watch and returns the result, if any. Every report that has arrived has
+// been passed on when it returns, and none is passed on later.
 func (t *tap) take(token string) json.RawMessage {
+	c, raw := t.remove(token)
+	c.delivery.Wait()
+	return raw
+}
+
+func (t *tap) remove(token string) (*request, json.RawMessage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	id := t.calls[token].id
+	c := t.calls[token]
+	id := c.id
 	raw := t.results[id]
 	delete(t.results, id)
 	delete(t.calls, token)
 	if len(t.calls) == 0 {
 		clear(t.results)
 	}
-	return raw
+	return c, raw
 }
 
 func (t *tap) Write(line []byte) (int, error) {
@@ -522,12 +551,20 @@ func (t *tap) Write(line []byte) (int, error) {
 			}
 		}
 	} else if text, ok := bytes.CutPrefix(line, []byte("read: ")); ok {
-		if json.Unmarshal(text, &m) == nil {
-			if len(m.Result) > 0 {
-				t.results[string(m.ID)] = m.Result
-			} else if m.Method == "notifications/progress" {
-				if c := t.calls[fmt.Sprint(m.Params.Token)]; c != nil {
-					c.progress(m.Params.Progress)
+		if json.Unmarshal(text, &m) != nil {
+			return len(line), nil
+		}
+		if len(m.Result) > 0 { // the answer may be logged before the request
+			t.results[string(m.ID)] = m.Result
+		} else if m.Method == "notifications/progress" {
+			if c := t.calls[fmt.Sprint(m.Params.Token)]; c != nil {
+				c.alive()
+				if c.progress != nil {
+					c.reports = append(c.reports, m.Params.Progress)
+					if !c.busy {
+						c.busy = true
+						c.delivery.Go(func() { t.deliver(c) })
+					}
 				}
 			}
 		}

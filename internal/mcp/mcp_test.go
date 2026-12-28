@@ -869,6 +869,91 @@ func TestProgressBeforeTheStopIsKept(t *testing.T) {
 	}
 }
 
+// A progress callback may use the same server, and a slow one holds up only its own call.
+func TestProgressMayCallTheServer(t *testing.T) {
+	t.Parallel()
+	m := manager(t, Options{})
+	m.Register("s", stdio(t))
+	if err := m.Ensure(short(t), "s"); err != nil {
+		t.Fatal(err)
+	}
+	finish := func(what string, f func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { defer close(done); f() }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("호출이 끝나지 않았습니다: " + what)
+		}
+	}
+	var got []Progress
+	var outer, inner error
+	again := func(p Progress) {
+		if got = append(got, p); p.Progress == 1 {
+			_, inner = m.Call(short(t), "s", "text", nil, nil)
+		}
+	}
+	ordered := func(what string, want int) {
+		t.Helper()
+		if len(got) < want {
+			t.Fatal(what, got)
+		}
+		for i, p := range got {
+			if p.Progress != float64(i+1) {
+				t.Fatal(what, got)
+			}
+		}
+	}
+	for _, tool := range []string{"slow", "burst"} {
+		got = nil
+		finish(tool, func() { _, outer = m.Call(short(t), "s", tool, nil, again) })
+		if outer != nil || inner != nil {
+			t.Fatal(tool, outer, inner)
+		}
+		ordered(tool, 5)
+	}
+	// The caller gives up while the callback still waits for the server.
+	got = nil
+	ctx, cancel := context.WithCancel(short(t))
+	defer cancel()
+	finish("cancel", func() {
+		_, outer = m.Call(ctx, "s", "slow", nil, func(p Progress) {
+			if p.Progress == 1 {
+				cancel()
+			}
+			again(p)
+		})
+	})
+	if outer != context.Canceled || inner != nil {
+		t.Fatal(outer, inner)
+	}
+	ordered("cancel", 1) // this server answers the ping only after its last report
+	// Another call is answered while a callback is busy, and the busy call waits for it.
+	busy, free := make(chan struct{}), make(chan struct{})
+	ended := make(chan error, 1)
+	go func() {
+		_, err := m.Call(short(t), "s", "burst", nil, func(p Progress) {
+			if p.Progress == 1 {
+				close(busy)
+				<-free
+			}
+		})
+		ended <- err
+	}()
+	<-busy
+	finish("other", func() { _, inner = m.Call(short(t), "s", "text", nil, nil) })
+	select {
+	case err := <-ended:
+		t.Error("알림을 처리하는 중에 호출이 끝났습니다", err)
+	default:
+	}
+	close(free)
+	if err := <-ended; err != nil || inner != nil {
+		t.Fatal(err, inner)
+	}
+}
+
 func TestIdleAndReplacedServers(t *testing.T) {
 	t.Parallel()
 	m := manager(t, Options{Idle: 300 * time.Millisecond, CacheDir: t.TempDir()})

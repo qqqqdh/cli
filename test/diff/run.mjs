@@ -31,7 +31,10 @@ try{
     c.on('close',(code,signal)=>{clearTimeout(t);if(signal)err+=' '+signal+(c.killed?' timeout '+timeout+'ms':'');ok({code,out,err});});c.stdin.on('error',()=>{});c.stdin.end(input);});
   const here=path.join(root,'test','diff');
   // 시나리오를 조각으로 나눠 동시에 실행하고 원래 순서로 합칩니다.
-  const shards=Math.max(1,Math.min(4,os.availableParallelism()>>1));
+  // Both trees launch a PowerShell per shard. Avoid paging out the baseline on busy Windows hosts.
+  const lowMemory=process.platform==='win32'&&os.freemem()<2*1024**3;
+  const shards=lowMemory?1:Math.max(1,Math.min(4,os.availableParallelism()>>1));
+  console.log('차등 검사 · 트리당 조각 '+shards);
   // Run the timed shell alone so concurrent PowerShell startups cannot consume its deadline.
   const timed=scenarios.findIndex(s=>s.name==='shell · 시간 초과');
   assert.ok(timed>=0);

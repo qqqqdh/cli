@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,7 @@ type Run struct {
 	root, dir string
 	opt       Options
 	state     record
+	stateHash [sha256.Size]byte // Include unknown fields and formatting in the on-disk snapshot.
 	patches   map[string]string
 	reviewed  string
 	mu        sync.Mutex
@@ -144,6 +146,7 @@ func (r *Run) save(status string) error {
 	if err := atomicfile.Write(r.path("state.json"), data, 0600); err != nil {
 		return err
 	}
+	r.stateHash = sha256.Sum256(data)
 	if r.opt.Progress != nil {
 		r.opt.Progress(r.state.progress(filepath.Base(r.dir)))
 	}
@@ -286,10 +289,20 @@ func (r *Run) Retry(ctx context.Context) error {
 	if r.state.Status != "중단" {
 		return errors.New("중단된 작업만 재시도할 수 있습니다")
 	}
-	if !r.opt.Confirm("미완료 작업 재시도", r.assignments()) {
-		return context.Canceled
+	if err := r.confirmStopped(ctx, "미완료 작업 재시도", r.assignments()); err != nil {
+		return err
 	}
 	return r.execute(ctx, "")
+}
+
+func (r *Run) confirmStopped(ctx context.Context, title, details string) error {
+	if err := r.checkStopped(ctx); err != nil {
+		return err
+	}
+	if !r.opt.Confirm(title, details) {
+		return context.Canceled
+	}
+	return r.checkStopped(ctx)
 }
 
 // RetryWorker limits edit access to the failed assignment the user selected.
@@ -324,8 +337,8 @@ func (r *Run) assign(ctx context.Context, name, target, instruction string) erro
 	if jscompat.Len(task.Task) > 4000 {
 		return errors.New("작업 지시는 4000자 이내로 입력하세요.")
 	}
-	if !r.opt.Confirm(name+" 작업 폴더 편집 허용 → "+target, r.path(name)+"\n"+task.Task) {
-		return context.Canceled
+	if err := r.confirmStopped(ctx, name+" 작업 폴더 편집 허용 → "+target, r.path(name)+"\n"+task.Task); err != nil {
+		return err
 	}
 	r.state.Plan[name] = task
 	r.state.Tasks[slices.Index(workers, name)] = task.Task

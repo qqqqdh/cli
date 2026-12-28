@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {open,exe} from './terminal.mjs';
-import {functional,streams} from './scenario.mjs';
+import {functional,streams,ready} from './scenario.mjs';
 const sizes=[[60,22],[100,30],[156,35]],dir=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ui-check-')));
 fs.writeFileSync(path.join(dir,'control.txt'),'\x1b[31m빨강\x07');
 fs.writeFileSync(path.join(dir,'sample.txt'),'한글 본문\r\n둘째 줄');
@@ -16,7 +16,7 @@ try{
   if(process.platform==='win32')for(const shell of ['cmd','powershell']){
     const r=open({cols:100,rows:30,cwd:dir,shell});const c=[];
     try{
-      if(!await r.wait(x=>x.includes('대기 0'),45000))throw Error(shell+' 시작 실패');
+      await ready(r);
       r.p.write('한글');c.push(await r.wait(x=>x.includes('❯ 한글▏'),6000));
       r.p.write('\x15/read sample.txt');if(!await r.wait(x=>x.includes('sample.txt▏'),6000))throw Error(shell+' /read 입력 미반영');r.p.write('\r');c.push(await r.wait(x=>/한글 본문/.test(x),30000));
       r.p.write('\x1b[<64;4;6M');r.p.write('\x04');

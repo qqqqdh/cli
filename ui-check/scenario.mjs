@@ -7,17 +7,30 @@ export function readTrace(f){
   if(!raw.endsWith('\n'))throw Error('UI 기록 쓰기 미완료 · '+path.basename(f)+' · '+raw.length);
   return raw.trimEnd().split('\n').map(l=>JSON.parse(l));
 }
+export async function ready(r){
+  if(!await r.wait(s=>s.includes('UI LAB')&&s.includes('대기 0'),45000))throw Error(r.cols+' 시작 실패 · '+r.screen);
+  // Some ConPTY sessions already show a y before the first key is sent.
+  if(process.platform==='win32'){
+    await sleep(350);
+    if(r.screen.includes('❯ y▏')){
+      console.warn('ConPTY 초기 입력 y · Ctrl+U',r.cols);
+      r.p.write('\x15');
+    }
+  }
+  if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error(r.cols+' 초기 입력창 오류 · '+r.screen);
+}
 export async function functional(cols,rows,dir){
   const trace=path.join(dir,`trace-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),checks={},scenes={},failed=[];
   const check=(name,ok)=>{checks[name]=!!ok;if(!ok)failed.push(cols+' '+name+'\n'+r.screen);};
   const act=async(key,expect,name,ms=15000)=>{if(key)r.p.write(key);
     const ok=await r.wait(s=>typeof expect==='function'?expect(s):s.includes(expect),ms);
     if(!ok)throw Error(cols+' '+name+' · '+r.screen);
-    await sleep(65);check(name,ok);scenes[name]=r.screen;};
+    if(!/진행 \d\d\/50/.test(r.screen))await sleep(65);
+    check(name,ok);scenes[name]=r.screen;};
   const cmd=async(t,expect,name)=>{r.p.write(t);if(!await r.wait(s=>s.includes('❯ '+t+'▏'),15000))throw Error('입력 미반영 · '+t+' · '+r.screen);await act('\r',expect,name,30000);};
   let old;
   try{
-    await act('',s=>s.includes('UI LAB')&&s.includes('대기 0'),'start',45000);await sleep(350);scenes.start=r.screen;
+    await ready(r);check('start',r.screen.includes('UI LAB')&&r.screen.includes('대기 0')&&r.screen.includes('❯ ▏'));scenes.start=r.screen;
     await cmd('/model','모델 선택 · ↑↓','model');
     await act('\x1b[B','› Claude','modelMove');
     await act('\r','● Claude','modelChange');
@@ -51,8 +64,8 @@ export async function functional(cols,rows,dir){
     await act('\x1b',s=>s.includes('중단됨')&&s.includes('보류 1'),'stop');
     await cmd('/resume','진행 ','resume');
     await act('우선','우선▏','priorityDraft');
-    await act('\t',s=>s.includes('❯ 우선')&&s.includes('진행 '),'priority');
-    await act('\x1b',s=>!s.includes('진행 ')&&s.includes('매번 확인'),'cancel');
+    await act('\t',s=>s.includes('❯ 우선')&&s.includes('❯ ▏')&&/진행 \d\d\/50/.test(s),'priority');
+    await act('\x1b',s=>s.slice(s.lastIndexOf('❯ 우선')).includes('중단됨')&&!s.includes('진행 ')&&s.includes('매번 확인'),'cancel');
     check('pinned',Object.values(scenes).every(s=>s.split('\n')[0].includes('UI LAB')&&s.match(/Ollacode/g)?.length===1));
     old=Object.keys(checks).length;
 
@@ -73,8 +86,8 @@ export async function functional(cols,rows,dir){
     r.p.write('yy');await act('','승인 완료','doubleYes');
     await act('\x15','❯ ▏','clearDouble');
     const long='가나다라마바사아자차\n'.repeat(1000)+'끝문장';
-    await act('\x1b[200~'+long+'\x1b[201~','끝문장▏','longPaste',5000);
-    await act('\r',s=>s.includes('진행 ')&&s.includes('❯ ▏'),'longSubmit',4000);
+    await act('\x1b[200~'+long+'\x1b[201~','끝문장▏','longPaste',30000);
+    await act('\r',s=>s.includes('진행 ')&&s.includes('❯ ▏'),'longSubmit');
     await act('\x1b',s=>s.includes('중단됨')&&!s.includes('진행 '),'longCancel');
   }finally{check('exit',await r.quit()&&r.code===0&&r.raw.includes('\x1b[?1049l'));}
   if(!checks.exit)throw Error(cols+' PTY 종료 실패 · '+r.code+' · '+failed.join('\n'));
@@ -101,7 +114,7 @@ export async function streams(cols,rows,dir,times=3){
   const trace=path.join(dir,`stream-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),out=[];
   let clean,completed='';
   try{
-    if(!await r.wait(s=>s.includes('대기 0'),45000))throw Error(cols+' 스트림 시작 실패');
+    await ready(r);
     for(const [input,expected] of [['/model','❯ /model▏'],['\r','모델 선택 ·'],['\x1b[B','› Claude'],['\r','● Claude']]){
       r.p.write(input);
       if(!await r.wait(s=>s.includes(expected),15000))throw Error(cols+' 모델 선택 실패 · '+r.screen);

@@ -10,7 +10,7 @@ function dpapi(bytes,operation){
   const exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   const script="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; $data=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::"+operation+"($data,$null,'CurrentUser')))";
   return Buffer.from(execFileSync(exe,['-NoProfile','-NonInteractive','-Command',script],{
-    input:bytes.toString('base64'),encoding:'ascii',windowsHide:true,timeout:15000,stdio:'pipe'
+    input:bytes.toString('base64'),encoding:'ascii',windowsHide:true,timeout:60000,stdio:'pipe'
   }),'base64');
 }
 function key(create){

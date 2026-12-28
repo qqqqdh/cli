@@ -11,7 +11,7 @@ import (
 	"github.com/qqqqdh/ollacode/internal/core"
 )
 
-var version = "dev" // set by scripts/build-core.mjs
+var version = "dev" // set by go run ./scripts
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "code-nav" { // the built-in MCP server for code search

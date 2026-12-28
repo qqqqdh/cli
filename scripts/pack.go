@@ -99,6 +99,9 @@ func pack(pkg metadata, p platform) error {
 	if err = errors.Join(tw.Close(), gz.Close(), f.Close()); err != nil {
 		return err
 	}
+	if err = os.Chmod(f.Name(), 0644); err != nil {
+		return err
+	}
 	if err = os.Rename(f.Name(), file); err != nil {
 		return err
 	}

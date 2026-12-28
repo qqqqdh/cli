@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,28 @@ import (
 	"sync"
 	"time"
 )
+
+// Some dynamic port ranges include ports blocked by the Fetch standard.
+// Pick a usable listener before running either tree, never retry a failed test.
+func fetchPort(port int) bool {
+	switch port {
+	case 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080:
+		return false
+	}
+	return port >= 1024
+}
+
+func mockServer(handler http.Handler) (*httptest.Server, error) {
+	for range 32 {
+		s := httptest.NewUnstartedServer(handler)
+		if fetchPort(s.Listener.Addr().(*net.TCPAddr).Port) {
+			s.Start()
+			return s, nil
+		}
+		s.Listener.Close()
+	}
+	return nil, fmt.Errorf("no Fetch-compatible local port")
+}
 
 type fixture struct {
 	Name, Prompt, Provider string
@@ -58,7 +81,7 @@ func (t tree) replay(bridge string) ([]row, error) {
 func (t tree) one(f fixture, bridge, cwd string, env []string) (row, error) {
 	var mu sync.Mutex
 	seen := []any{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv, err := mockServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		enc := json.NewEncoder(w)
 		switch r.URL.Path {
 		case "/api/show":
@@ -118,6 +141,9 @@ func (t tree) one(f fixture, bridge, cwd string, env []string) (row, error) {
 		}
 		enc.Encode(row{"message": row{"role": "assistant", "content": ""}, "done": true, "prompt_eval_count": tokens, "eval_count": max(1, tokens/2)})
 	}))
+	if err != nil {
+		return nil, err
+	}
 	defer srv.Close()
 	config := filepath.Join(filepath.Dir(cwd), "home", ".ollacode")
 	if err := os.Mkdir(config, 0700); err != nil {
@@ -184,6 +210,10 @@ func (t tree) one(f fixture, bridge, cwd string, env []string) (row, error) {
 	result["code"] = cmd.ProcessState.ExitCode()
 	result["err"] = stderr.String()
 	mu.Lock()
+	if len(seen) == 0 && f.Provider != "none" {
+		mu.Unlock()
+		return nil, fmt.Errorf("no chat request at %s: %s", srv.URL, stderr.String())
+	}
 	result["seen"] = seen
 	b, err := json.Marshal(result)
 	mu.Unlock()

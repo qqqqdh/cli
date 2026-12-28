@@ -1,16 +1,22 @@
 package ui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/term"
-	"golang.org/x/sys/windows"
+	"io"
 	"os"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"golang.org/x/sys/windows"
 )
 
 // Retain terminal mode handling but use the VT byte reader, whose buffers
 // belong to the receiver. The Win32 record reader reuses its backing array.
-type consoleInput struct{ term.File }
+type consoleInput struct {
+	io.ReadWriteCloser
+	fd uintptr
+}
+
+func (c consoleInput) Fd() uintptr { return c.fd }
 
 // Allow Bubble Tea to cancel its final terminal query even on a silent console.
 func (c consoleInput) Read(b []byte) (int, error) {
@@ -18,12 +24,13 @@ func (c consoleInput) Read(b []byte) (int, error) {
 	if err != nil || state == uint32(windows.WAIT_TIMEOUT) {
 		return 0, err
 	}
-	return c.File.Read(b)
+	return c.ReadWriteCloser.Read(b)
 }
 
 func NewProgram(m tea.Model, opts ...tea.ProgramOption) *tea.Program {
-	if term.IsTerminal(os.Stdin.Fd()) {
-		opts = append([]tea.ProgramOption{tea.WithInput(consoleInput{os.Stdin})}, opts...)
+	var mode uint32
+	if windows.GetConsoleMode(windows.Handle(os.Stdin.Fd()), &mode) == nil {
+		opts = append([]tea.ProgramOption{tea.WithInput(consoleInput{os.Stdin, os.Stdin.Fd()})}, opts...)
 	}
 	return tea.NewProgram(m, opts...)
 }

@@ -31,6 +31,7 @@ func main() {
 		os.Exit(1)
 	}
 }
+
 func readJSON(file string, v any) error {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -38,10 +39,14 @@ func readJSON(file string, v any) error {
 	}
 	return json.Unmarshal(b, v)
 }
+
 func run(args []string) error {
 	var pkg metadata
 	if err := readJSON("package.json", &pkg); err != nil {
 		return err
+	}
+	if pkg.Name != "ollama-agent-cli" {
+		return errors.New("unexpected package name")
 	}
 	if pkg.Version == "" || !filepath.IsLocal(pkg.Version) || strings.ContainsAny(pkg.Version, "/\\ \t\n") {
 		return errors.New("invalid package version")
@@ -89,22 +94,27 @@ func (p platform) npmOS() string {
 	}
 	return p.os
 }
+
 func (p platform) cpu() string {
 	if p.arch == "amd64" {
 		return "x64"
 	}
 	return p.arch
 }
+
 func (p platform) String() string { return p.npmOS() + "-" + p.cpu() }
+
 func (p platform) ext() string {
 	if p.os == "windows" {
 		return ".exe"
 	}
 	return ""
 }
+
 func (p platform) binary(kind string) string {
 	return "bin/ollacode-" + kind + "-" + p.String() + p.ext()
 }
+
 func build(pkg metadata, p platform, kind, command, out string) error {
 	c := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w -X main.version="+pkg.Version, "-o", out, "./cmd/"+command)
 	c.Env = append(os.Environ(), "GOOS="+p.os, "GOARCH="+p.arch, "CGO_ENABLED=0")
@@ -115,6 +125,7 @@ func build(pkg metadata, p platform, kind, command, out string) error {
 	fmt.Println(out, pkg.Version)
 	return nil
 }
+
 func node(timeout time.Duration, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -125,6 +136,7 @@ func node(timeout time.Duration, args ...string) error {
 	}
 	return nil
 }
+
 func tests() error {
 	files, err := filepath.Glob("test/*.test.js")
 	if err != nil || len(files) == 0 {
@@ -143,6 +155,7 @@ func tests() error {
 	}
 	return result
 }
+
 func check() error {
 	var pkg map[string]any
 	var lock struct {

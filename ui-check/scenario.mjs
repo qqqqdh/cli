@@ -10,11 +10,11 @@ export function readTrace(f){
 export async function functional(cols,rows,dir){
   const trace=path.join(dir,`trace-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),checks={},scenes={},failed=[];
   const check=(name,ok)=>{checks[name]=!!ok;if(!ok)failed.push(cols+' '+name+'\n'+r.screen);};
-  const act=async(key,expect,name,ms=6000)=>{if(key)r.p.write(key);
+  const act=async(key,expect,name,ms=15000)=>{if(key)r.p.write(key);
     const ok=await r.wait(s=>typeof expect==='function'?expect(s):s.includes(expect),ms);
     if(!ok)throw Error(cols+' '+name+' · '+r.screen);
     await sleep(65);check(name,ok);scenes[name]=r.screen;};
-  const cmd=async(t,expect,name)=>{r.p.write(t);if(!await r.wait(s=>s.includes('❯ '+t+'▏'),6000))throw Error('입력 미반영 · '+t);await act('\r',expect,name,t.startsWith('/read ')?30000:6000);};
+  const cmd=async(t,expect,name)=>{r.p.write(t);if(!await r.wait(s=>s.includes('❯ '+t+'▏'),15000))throw Error('입력 미반영 · '+t+' · '+r.screen);await act('\r',expect,name,30000);};
   let old;
   try{
     await act('',s=>s.includes('UI LAB')&&s.includes('대기 0'),'start',45000);await sleep(350);scenes.start=r.screen;
@@ -41,7 +41,7 @@ export async function functional(cols,rows,dir){
     await act('\x1b[5~',s=>!s.includes('기록 6000')&&s.includes('이전 기록'),'page');
     await act('\x1b[F','기록 6000','latest');
     const resize=async(c,h,name)=>{r.term.resize(c,h);r.p.resize(c,h);await sleep(350);
-      await act('',s=>s.includes('─'.repeat(c-1))&&s.split('\n')[h-2]?.includes('대기 0')&&s.includes('한국글첫줄↵둘째▏'),name,2000);};
+      await act('',s=>s.includes('─'.repeat(c-1))&&s.split('\n')[h-2]?.includes('대기 0')&&s.includes('한국글첫줄↵둘째▏'),name);};
     await resize(cols===60?100:60,22,'resize');
     await resize(cols,rows,'restoreSize');
     await act('\x15','❯ ▏','clear');
@@ -68,8 +68,8 @@ export async function functional(cols,rows,dir){
     await act('y','❯ y▏','lateYesIsText');
     await act('\x15','❯ ▏','clearLate');
     await cmd('/edit','파일 편집 승인','askResize');
-    r.term.resize(90,26);r.p.resize(90,26);await act('',s=>s.includes('─'.repeat(89))&&s.split('파일 편집 승인').length===2,'approvalSurvivesResize',2000);
-    r.term.resize(cols,rows);r.p.resize(cols,rows);await sleep(250);
+    r.term.resize(90,26);r.p.resize(90,26);await act('',s=>s.includes('─'.repeat(89))&&s.split('파일 편집 승인').length===2,'approvalSurvivesResize');
+    r.term.resize(cols,rows);r.p.resize(cols,rows);if(!await r.wait(s=>s.includes('─'.repeat(cols-1))&&s.includes('파일 편집 승인'),15000))throw Error(cols+' 승인 창 복구 실패');
     r.p.write('yy');await act('','승인 완료','doubleYes');
     await act('\x15','❯ ▏','clearDouble');
     const long='가나다라마바사아자차\n'.repeat(1000)+'끝문장';
@@ -101,22 +101,27 @@ export async function streams(cols,rows,dir,times=3){
   const trace=path.join(dir,`stream-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),out=[];
   let clean,completed='';
   try{
-  if(!await r.wait(s=>s.includes('대기 0'),45000))throw Error(cols+' 스트림 시작 실패');
-  r.p.write('/model\r');await r.wait(s=>s.includes('모델 선택 ·'));r.p.write('\x1b[B');await r.wait(s=>s.includes('› Claude'));r.p.write('\r');await r.wait(s=>s.includes('● Claude'));
-  for(let i=0;i<times;i++){
-    const from=r.events.length,at=r.raw.length,keys=[];
-    r.p.write('/stream\r');const started=await r.wait(s=>/진행 \d\d\/50/.test(s),6000);
-    for(let n=1;n<=8;n++){keys.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
-    const done=await r.wait(s=>s.includes('재생 완료')&&s.includes('작업 완료')&&!/진행 \d\d\/50/.test(s),15000);await sleep(80);
-    const ev=r.events.slice(from),seen=new Map();
-    for(const {snap,at} of ev){const m=/진행 (\d+)\/50/.exec(snap);if(m&&!seen.has(m[1]))seen.set(m[1],at);}
-    const ts=[...seen.values()];
-    out.push({cols,started,done,badFrames:ev.filter(e=>!e.snap.includes('UI LAB')).map(e=>[Math.round(e.at-ev[0].at),e.snap.slice(0,120)]),last:done?'':r.screen,seen:seen.size,keys,gaps:ts.slice(1).map((t,j)=>t-ts[j]),lostHeader:ev.filter(e=>!e.snap.includes('UI LAB')).length,
-      clears:(r.raw.slice(at).match(/\x1b\[[23]J/g)??[]).length});
-    r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);
-    const idle=[];for(let n=1;n<=8;n++){idle.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
-    out.at(-1).idle=idle;r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);completed=r.screen;
-  }
+    if(!await r.wait(s=>s.includes('대기 0'),45000))throw Error(cols+' 스트림 시작 실패');
+    for(const [input,expected] of [['/model','❯ /model▏'],['\r','모델 선택 ·'],['\x1b[B','› Claude'],['\r','● Claude']]){
+      r.p.write(input);
+      if(!await r.wait(s=>s.includes(expected),15000))throw Error(cols+' 모델 선택 실패 · '+r.screen);
+    }
+    for(let i=0;i<times;i++){
+      const from=r.events.length,at=r.raw.length,keys=[];
+      r.p.write('/stream');
+      if(!await r.wait(s=>s.includes('❯ /stream▏'),15000))throw Error(cols+' /stream 입력 미반영 · '+r.screen);
+      r.p.write('\r');const started=await r.wait(s=>/진행 \d\d\/50/.test(s),6000);
+      for(let n=1;n<=8;n++){keys.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
+      const done=await r.wait(s=>s.includes('재생 완료')&&s.includes('작업 완료')&&!/진행 \d\d\/50/.test(s),15000);await sleep(80);
+      const ev=r.events.slice(from),seen=new Map();
+      for(const {snap,at} of ev){const m=/진행 (\d+)\/50/.exec(snap);if(m&&!seen.has(m[1]))seen.set(m[1],at);}
+      const ts=[...seen.values()];
+      out.push({cols,started,done,badFrames:ev.filter(e=>!e.snap.includes('UI LAB')).map(e=>[Math.round(e.at-ev[0].at),e.snap.slice(0,120)]),last:done?'':r.screen,seen:seen.size,keys,gaps:ts.slice(1).map((t,j)=>t-ts[j]),lostHeader:ev.filter(e=>!e.snap.includes('UI LAB')).length,
+        clears:(r.raw.slice(at).match(/\x1b\[[23]J/g)??[]).length});
+      r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);
+      const idle=[];for(let n=1;n<=8;n++){idle.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
+      out.at(-1).idle=idle;r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);completed=r.screen;
+    }
   }finally{clean=await r.quit();}
   if(!clean||r.code!==0)throw Error(cols+' 스트림 종료 실패 · '+r.code);
   const t=readTrace(trace);

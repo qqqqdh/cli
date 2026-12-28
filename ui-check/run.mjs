@@ -16,12 +16,12 @@ try{
   if(process.platform==='win32')for(const shell of ['cmd','powershell']){
     const r=open({cols:100,rows:30,cwd:dir,shell});const c=[];
     try{
-    if(!await r.wait(x=>x.includes('대기 0'),45000))throw Error(shell+' 시작 실패');
-    r.p.write('한글');c.push(await r.wait(x=>x.includes('❯ 한글▏'),6000));
-    r.p.write('\x15/read sample.txt');if(!await r.wait(x=>x.includes('sample.txt▏'),6000))throw Error(shell+' /read 입력 미반영');r.p.write('\r');c.push(await r.wait(x=>/한글 본문/.test(x),30000));
-    r.p.write('\x1b[<64;4;6M');r.p.write('\x04');
-    // The shell output from before the program must be back, followed by its next line.
-    c.push(await r.wait(x=>x.includes('BEFORE')&&x.includes('AFTER')&&!x.includes('UI LAB'),15000));
+      if(!await r.wait(x=>x.includes('대기 0'),45000))throw Error(shell+' 시작 실패');
+      r.p.write('한글');c.push(await r.wait(x=>x.includes('❯ 한글▏'),6000));
+      r.p.write('\x15/read sample.txt');if(!await r.wait(x=>x.includes('sample.txt▏'),6000))throw Error(shell+' /read 입력 미반영');r.p.write('\r');c.push(await r.wait(x=>/한글 본문/.test(x),30000));
+      r.p.write('\x1b[<64;4;6M');r.p.write('\x04');
+      // The shell output from before the program must be back, followed by its next line.
+      c.push(await r.wait(x=>x.includes('BEFORE')&&x.includes('AFTER')&&!x.includes('UI LAB'),15000));
     }finally{c.push(await r.quit()&&r.code===0);}
     shells[shell]=c.every(Boolean)||c;
   }

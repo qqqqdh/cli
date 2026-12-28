@@ -31,6 +31,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build:core
       - run: npm run test:go
+      - name: Replay Windows terminal input under CPU load
+        if: runner.os == 'Windows' && matrix.node == 24
+        run: |
+          npm ci --prefix ui-check
+          go build -o ui-check/preview.exe ./cmd/ollacode-ui-preview
+          node --input-type=module -e "import {Worker} from 'node:worker_threads'; const load=new Worker('for(;;){}',{eval:true}); load.unref(); await import('./ui-check/run.mjs')"
       - name: Compare with the 2.0.22 baseline
         run: npm run test:diff
       - run: npm run check

@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 
 test('Go npm entry reads configured Ollama, piped input and an explicitly allowed file',async t=>{
   const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'ollacode-entry-'));
-  const cli=process.env.OLLACODE_TEST_INSTALLED_BIN||fileURLToPath(new URL('../bin/ollacode.js',import.meta.url));
+  const cli=process.env.OLLACODE_TEST_INSTALLED_BIN||fileURLToPath(new URL('../bin/ollacode.exe',import.meta.url));
   const requests=[];
   const server=http.createServer(async(req,res)=>{
     let raw='';for await(const chunk of req)raw+=chunk;
@@ -29,7 +29,7 @@ test('Go npm entry reads configured Ollama, piped input and an explicitly allowe
   }));
   fs.writeFileSync(path.join(cwd,'hello.txt'),'설치 확인');
   async function run(args,input=''){
-    const child=spawn(process.execPath,[cli,'--no-mcp','--file','hello.txt',...args],
+    const child=spawn(cli,['--no-mcp','--file','hello.txt',...args],
       {cwd,env:{...process.env,HOME:cwd,USERPROFILE:cwd},timeout:60000,windowsHide:true});
     let out='',err='';
     child.stdout.setEncoding('utf8').on('data',s=>out+=s);

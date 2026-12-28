@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/qqqqdh/ollacode/internal/preview"
+	"github.com/qqqqdh/ollacode/internal/ui/text"
 	"github.com/rivo/uniseg"
 )
 
@@ -187,7 +188,11 @@ func (s *Screen) insert(text string) {
 		}
 		return r
 	}, strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")))
-	s.draft = append(s.draft[:s.cur:s.cur], append(clean, s.draft[s.cur:]...)...)
+	if s.cur == len(s.draft) {
+		s.draft = append(s.draft, clean...)
+	} else {
+		s.draft = append(s.draft[:s.cur:s.cur], append(clean, s.draft[s.cur:]...)...)
+	}
 	s.cur += len(clean)
 }
 
@@ -232,18 +237,6 @@ func clip(t string, w int) string {
 		_, i = g.Positions()
 	}
 	return t[:i] + "…"
-}
-
-// tail keeps the end of t within w cells without splitting a character.
-func tail(t string, w int) string {
-	if r := []rune(t); len(r) > 4*w { // more than enough for one line
-		t = string(r[len(r)-4*w:])
-	}
-	for uniseg.StringWidth(t) > w {
-		_, rest, _, _ := uniseg.FirstGraphemeClusterInString(t, -1)
-		t = rest
-	}
-	return t
 }
 
 // View returns the rows and the cell where the terminal cursor belongs. The real
@@ -299,7 +292,7 @@ func (s *Screen) View() (rows []preview.Row, x, y int) {
 		put("gray", "  매번 확인  ·  모의 작업  ·  /exit 종료")
 	}
 	put("gray", rule)
-	left := " ❯ " + tail(strings.ReplaceAll(string(s.draft[:s.cur]), "\n", "↵"), w-6)
+	left := " ❯ " + text.DraftTail(s.draft[:s.cur], w-6)
 	x, y = uniseg.StringWidth(left), len(rows)
 	put("white", left+strings.ReplaceAll(string(s.draft[s.cur:min(len(s.draft), s.cur+w)]), "\n", "↵"))
 	label, hint := "대기", "휠 스크롤 · /model · /team · Esc 닫기"

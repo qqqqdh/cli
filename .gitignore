@@ -2,6 +2,7 @@ node_modules/
 dist/
 bin/ollacode-core-*
 bin/ollacode-native-*
+bin/ollacode.exe
 qa-repro/results.json
 ui-check/preview
 ui-check/preview.exe

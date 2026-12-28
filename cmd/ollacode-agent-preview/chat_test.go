@@ -15,6 +15,20 @@ import (
 	ui "github.com/qqqqdh/ollacode/internal/ui/text"
 )
 
+func TestLongPasteDraft(t *testing.T) {
+	m := &chat{ctx: t.Context(), width: 100}
+	paste := strings.Repeat("가나다라마바사아자차\n", 1000) + "끝문장"
+	m.Update(tea.PasteMsg{Content: paste})
+	if view := m.View().Content; !strings.Contains(view, "끝문장│") || len(view) > 2048 {
+		t.Fatalf("unexpected draft view length %d", len(view))
+	}
+	m.cursor -= 3
+	m.insert("🙂")
+	if string(m.draft) != strings.TrimSuffix(paste, "끝문장")+"🙂끝문장" || !strings.Contains(m.View().Content, "🙂│끝문장") {
+		t.Fatal("long paste lost text or cursor position")
+	}
+}
+
 func TestChatNarrowHints(t *testing.T) {
 	m := &chat{ctx: t.Context()}
 	for _, width := range []int{104, 60, 40, 104} {

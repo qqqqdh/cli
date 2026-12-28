@@ -5,12 +5,12 @@ import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-const bin=fileURLToPath(new URL('../bin/ollacode.js',import.meta.url));
+const bin=fileURLToPath(new URL('../bin/ollacode.exe',import.meta.url));
 const home=fs.mkdtempSync(path.join(os.tmpdir(),'olla-road-'));
 process.env.HOME=process.env.USERPROFILE=home;
 process.once('exit',()=>fs.rmSync(home,{recursive:true,force:true}));
 test('1.0.2 collaboration help runs offline and documents MCP compatibility',()=>{
-  const help=execFileSync(process.execPath,[bin,'collab'],{cwd:home,encoding:'utf8'});
+  const help=execFileSync(bin,['collab'],{cwd:home,encoding:'utf8'});
   for(const word of ['duo-mcp','/duo','/trio','/team'])assert.ok(help.includes(word));
 });
 const {costs,compactTools,savings}=await import('../src/economy.js');
@@ -102,7 +102,7 @@ test('1.4 detached worker records unavailable providers after parent exits',asyn
   const dir=fs.mkdtempSync(path.join(home,'isolated-'));
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>key.toLowerCase()!=='path'));
   env.PATH=dir;
-  const id=execFileSync(process.execPath,[bin,'queue','add','offline'],{cwd:dir,env,encoding:'utf8',timeout:20000}).trim();
+  const id=execFileSync(bin,['queue','add','offline'],{cwd:dir,env,encoding:'utf8',timeout:20000}).trim();
   assert.match(id,/^[a-f0-9]{12}$/);
   for(let i=0;i<150;i++){
     if((await queue(dir,'list')).includes('실패'))return;
@@ -140,7 +140,7 @@ test('1.5 apply user-only provider restrictions and mask explicit review',async(
   }finally{fs.unlinkSync(cfg);}
 });
 test('2.0 CLI exposes the release commands and queue listing works offline',async()=>{
-  const run=(...args)=>execFileSync(process.execPath,[bin,...args],{cwd:home,encoding:'utf8'});
+  const run=(...args)=>execFileSync(bin,[...args],{cwd:home,encoding:'utf8'});
   const help=run('--help');
   for(const cmd of ['sandbox','queue','collab'])assert.ok(help.includes(cmd));
   assert.match(run('queue','list'),/완료|작업 없음/);

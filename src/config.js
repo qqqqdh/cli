@@ -112,8 +112,8 @@ export function loadConfig(cwd, { initializeUser = true } = {}) {
   config.ollamaHost = normalizeHost(config.ollamaHost);
   for (const srv of Object.values(config.mcpServers)) {
     if (srv.builtin === 'duo') {
-      srv.command = process.execPath;
-      srv.args = [fileURLToPath(new URL('../bin/ollacode.js', import.meta.url)), 'duo-mcp', '--root', cwd];
+      srv.command = fileURLToPath(new URL('../bin/ollacode.exe', import.meta.url));
+      srv.args = ['duo-mcp', '--root', cwd];
       continue;
     }
     if (srv.builtin !== 'code-nav') continue;

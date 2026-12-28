@@ -50,7 +50,7 @@ export async function service(root,input='status'){
   if(action==='stop'){if(pid)fs.writeFileSync(stop,'stop');return '현재 작업 후 서버 종료';}
   if(action==='start'){
     if(pid)return '이미 실행 중 '+pid;
-    const child=spawn(process.execPath,[fileURLToPath(new URL('../bin/ollacode.js',import.meta.url)),'service-worker'],{cwd:root,windowsHide:true,stdio:'ignore',detached:true});
+    const child=spawn(fileURLToPath(new URL('../bin/ollacode.exe',import.meta.url)),['service-worker'],{cwd:root,windowsHide:true,stdio:'ignore',detached:true});
     await new Promise((ok,no)=>{child.once('error',no);child.once('spawn',ok);});
     child.unref();
     for(let n=0;n<100;n++){if(running(dir))return '서버 시작 '+running(dir);await wait(100);}

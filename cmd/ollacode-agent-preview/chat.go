@@ -585,7 +585,14 @@ func (m *chat) View() tea.View {
 	if m.thinking != "" {
 		note = "추론 · " + jscompat.Collapse(m.thinking)
 	}
-	line := string(m.draft[:m.cursor]) + "│" + string(m.draft[m.cursor:])
+	var line string
+	if width := max(20, m.width); len(m.draft) > width {
+		left := ui.DraftTail(m.draft[:m.cursor], width-4)
+		right := m.draft[m.cursor:min(len(m.draft), m.cursor+width)]
+		line = left + "│" + strings.ReplaceAll(string(right), "\n", "↵")
+	} else {
+		line = string(m.draft[:m.cursor]) + "│" + string(m.draft[m.cursor:])
+	}
 	hints := fmt.Sprintf("%s %d건 · F1 홈 · / 명령 · Enter 전송/예약 · Tab 우선 · Esc 중단 · Ctrl+P 보류 · Ctrl+X 취소 · Ctrl+D 종료", status, len(m.turns.Items))
 	if m.width > 0 {
 		hints = strings.Join(ui.WrapWords(hints, m.width-1), "\n")

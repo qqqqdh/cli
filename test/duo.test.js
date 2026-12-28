@@ -56,8 +56,8 @@ test('Duo stops after a failed or cancelled stage and rejects duplicate roles', 
 
 test('Duo is discoverable over stdio and rejects a caller-supplied workspace', async () => {
   const client = new Client({ name: 'test', version: '1' });
-  const bin = fileURLToPath(new URL('../bin/ollacode.js', import.meta.url));
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [bin, 'duo-mcp', '--root', process.cwd()] }));
+  const bin = fileURLToPath(new URL('../bin/ollacode.exe', import.meta.url));
+  await client.connect(new StdioClientTransport({ command: bin, args: [ 'duo-mcp', '--root', process.cwd()] }));
   try {
     const tools = (await client.listTools()).tools;
     assert.deepEqual(tools.map((t) => t.name), ['duo_plan', 'duo_sprint']);

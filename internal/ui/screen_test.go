@@ -32,6 +32,17 @@ func sized(e Engine, w, h int) *Screen {
 	return s
 }
 
+func BenchmarkLongPaste(b *testing.B) {
+	s := sized(&fake{}, 156, 35)
+	paste := strings.Repeat("가나다라마바사아자차\n", 1000) + "끝문장"
+	b.ReportAllocs()
+	for b.Loop() {
+		s.Key("clear", "")
+		s.Key("text", paste)
+		s.View()
+	}
+}
+
 func TestBoundsAndCursor(t *testing.T) {
 	for _, w := range []int{36, 60, 100, 156} {
 		s := sized(&fake{}, w, 21)

@@ -30,7 +30,7 @@ function location(cwd,id){
   return path.join(storage(cwd,'queue'),id+'.json');
 }
 function launch(cwd,id){
-  const child=spawn(process.execPath,[fileURLToPath(new URL('../bin/ollacode.js',import.meta.url)),'queue-worker',id],
+  const child=spawn(fileURLToPath(new URL('../bin/ollacode.exe',import.meta.url)),['queue-worker',id],
     {cwd,stdio:'ignore',windowsHide:true,detached:true});
   return new Promise((resolve,reject)=>{
     child.once('error',reject);

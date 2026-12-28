@@ -35,7 +35,8 @@ jobs:
         if: runner.os == 'Windows' && matrix.node == 24
         run: |
           npm ci --prefix ui-check
-          go build -o ui-check/preview.exe ./cmd/ollacode-ui-preview
+          node scripts/build-core.mjs --ui
+          node ui-check/paste.mjs
           node --input-type=module -e "import {Worker} from 'node:worker_threads'; const load=new Worker('for(;;){}',{eval:true}); load.unref(); await import('./ui-check/run.mjs')"
       - name: Compare with the 2.0.22 baseline
         run: npm run test:diff
@@ -48,7 +49,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.node == 24
         run: |
           docker pull node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-          node bin/ollacode.js isolate scripts/isolation-check.mjs
+          ./bin/ollacode.exe isolate scripts/isolation-check.mjs
       - run: npm run release:check
       - uses: actions/upload-artifact@v4
         with:

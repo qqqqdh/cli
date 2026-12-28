@@ -2,9 +2,11 @@
 
 ### npm 명령과 Go 실행 파일
 
-소스에서 `node scripts/build-core.mjs`를 실행한 뒤 `node bin/ollacode.js --help`로 확인한다. npm의 `ollacode`는 운영체제와 CPU에 맞는 Go 실행 파일을 시작한다. 직접 `bin/ollacode-native-win32-x64.exe` 등을 실행하면 Node.js가 필요 없다. 배포용 여섯 바이너리는 `node scripts/build-core.mjs --all`로 만든다. 대상 바이너리가 없으면 명령은 오류로 종료한다.
+소스에서 `node scripts/build-core.mjs`를 실행한 뒤 `npm start -- --help`로 확인한다. 로컬 빌드 경로는 모든 운영체제에서 `bin/ollacode.exe`로 통일한다. `npm run release:check`는 `dist/{win32,darwin,linux}-{x64,arm64}/`에 각각 설치 파일을 만든다. 환경과 일치하는 폴더의 tgz를 선택한다. 설치된 `ollacode`는 Go 바이너리로 바로 연결되며 실행 중 Node.js가 필요 없다. 다른 플랫폼의 패키지는 npm이 설치 전에 거부한다.
 
 대화형 터미널에서는 인수 없이 채팅을 시작한다. 단발 요청에 파일 내용을 전달할 때는 `--file`로 명시한다. JS 도구 호출 루프를 사용하는 이전 동작은 비교용 `test/legacy.mjs`에 남겨 두며 npm 패키지에 포함하지 않는다.
+
+Windows에서는 위 빌드 명령을 사용한다. 입력 라이브러리의 콘솔 버퍼 재사용 문제를 피하기 위해 임시 모듈 사본에서 전달 시점에 바이트를 복사한다. 저장소와 모듈 캐시의 의존성 원본은 변경하지 않는다. 일반 `go build`에는 이 수정이 없다. UI 재현은 `npm ci --prefix ui-check`, `node scripts/build-core.mjs --ui`, `node ui-check/paste.mjs` 순서로 실행한다.
 
 ### 격리 설치
 

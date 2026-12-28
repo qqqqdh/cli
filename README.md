@@ -108,7 +108,7 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 
 ### 배포 검증
 
-Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist 아래에 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 `npm install -g ./ollama-agent-cli-2.0.19.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.10 태그는 검증 성공 후 정식 릴리스를 만듭니다.
+Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist/<플랫폼>-<아키텍처> 아래에 플랫폼별 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 Windows x64 예시로 `npm install -g ./dist/win32-x64/ollama-agent-cli-2.1.0-alpha.0.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.10 태그는 검증 성공 후 정식 릴리스를 만듭니다.
 
 ### 터미널 작업 흐름
 
@@ -160,8 +160,8 @@ MCP에서도 같은 값을 인수로 전달합니다. 예를 들어 `{"goal":"�
 {
   "mcpServers": {
     "duo": {
-      "command": "node",
-      "args": ["C:/work/cli/bin/ollacode.js", "duo-mcp", "--root", "C:/work/my-project"]
+      "command": "C:/work/cli/bin/ollacode.exe",
+      "args": [ "duo-mcp", "--root", "C:/work/my-project"]
     }
   }
 }
@@ -377,7 +377,7 @@ setx OLLAMA_KV_CACHE_TYPE q8_0
 ## 구조
 
 ```
-bin/ollacode.js     진입점
+bin/ollacode.exe    Go 실행 파일 (로컬 빌드)
 src/index.js        인자/하위명령, 시작 화면
 src/repl.js         대화 루프, 슬래시 명령, 자동완성, 권한 창
 src/editor.js       라인 에디터 (실시간 메뉴, 한글 폭, 붙여넣기, 선택 창)

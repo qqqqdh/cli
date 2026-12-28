@@ -109,8 +109,18 @@ func publish(dir *os.Root, name string, data []byte) error {
 	return err
 }
 
+// Inboxes accumulate up to 60 messages of 1400 UTF-16 units plus headers.
+const inboxLimit = 256 << 10
+
 func readMail(dir *os.Root, name string) ([]byte, error) {
-	const limit = 32768
+	// Invalid inputs can be skipped, but treating an unsafe inbox as empty
+	// would replace its entire history on the next delivery.
+	limit := int64(32 << 10)
+	var rejected error
+	if strings.HasSuffix(name, ".inbox") {
+		limit = inboxLimit
+		rejected = fmt.Errorf("수신함 크기 초과 또는 확인 실패 · %s", name)
+	}
 	info, err := dir.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -119,7 +129,7 @@ func readMail(dir *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, nil
+		return nil, rejected
 	}
 	f, err := dir.Open(name)
 	if err != nil {
@@ -131,15 +141,18 @@ func readMail(dir *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	if !os.SameFile(info, actual) {
-		return nil, nil
+		return nil, rejected
 	}
 	n, err := permission.FileLinks(f)
-	if err != nil || n != 1 {
+	if err != nil {
 		return nil, err
 	}
+	if n != 1 {
+		return nil, rejected
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if len(data) > limit {
-		return nil, nil
+	if int64(len(data)) > limit || (rejected != nil && int64(len(data)) != info.Size()) {
+		return nil, rejected
 	}
 	return data, err
 }
@@ -252,6 +265,9 @@ func (m *mailbox) deliver(key, from, to, body string) error {
 		}
 		dest := m.prefix + ".inbox"
 		raw, err := readMail(dir, dest)
+		if err == nil && len(raw)+len(line)+1 > inboxLimit {
+			err = errors.New("수신함 크기 한도 초과 · 256KiB")
+		}
 		if err == nil {
 			err = publish(dir, dest, append(raw, line+"\n"...))
 		}

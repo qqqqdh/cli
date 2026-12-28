@@ -246,7 +246,7 @@ func (h Home) Policy(provider string) (Policy, error) {
 			return p, errors.New("권한 설정 오류 · " + name)
 		}
 	}
-	for _, key := range []string{"model", "read", "edit", "shell", "mcp", "write"} {
+	for _, key := range []string{"model", "read", "edit", "shell", "mcp", "write", "network"} {
 		v := rules.Get(key)
 		if v == nil {
 			continue

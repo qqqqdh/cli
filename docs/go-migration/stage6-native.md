@@ -45,4 +45,12 @@ manifest에 문자열 필드 `version`, `os`, `arch`, `sha256`을 넣는다. 버
 
 현재 프로젝트에 진행·대기 작업이 있으면 실행 중인 서비스를 중지하지 않고 전환을 보류한다. 유휴 서비스에는 정상 종료를 요청하고 교체 후 새 실행 파일로 다시 시작한다. 서비스 시작 실패 시 이전 Go 버전이 있으면 복원과 재시작을 시도한다. 첫 이전에는 외부 Go 도우미로 서비스 시작을 시도한다. 중간에 프로세스를 강제 종료했다면 복구 후 서비스 상태를 직접 확인한다.
 
-로컬 서명 묶음만 지원한다. 테스트는 `go test -count=1 -run 'TestNativeInstall|TestBackupFailureAndBusyService' ./cmd/ollacode-agent-preview`로 실행한다. 실제 배포 키 발급, 네트워크 다운로드와 전역 명령 교체는 포함하지 않는다.
+## 설치한 명령에서 업데이트
+
+설치한 Go 실행 파일로 `update upgrade ./v3.1` 또는 `update rollback`을 직접 실행할 수 있다. Windows에서는 실행 중인 기존 파일을 검증된 해시 보관 경로로 옮긴 뒤 새 파일을 배치한다. 그 사이에 종료되면 별도로 보관한 실행 파일에서 `update recover`를 사용한다.
+
+서명된 정식 릴리스가 게시된 경우 `update upgrade --github 3.1.0`처럼 상위 버전을 명시한다. 예시 버전의 게시 여부는 보장하지 않는다. 최초 설치에서 고정한 공개키를 유지하며 `policies.ollama.network`가 false이면 이 다운로드를 차단한다. 이 설정은 다른 네트워크 기능 전체를 차단하지 않는다.
+
+GitHub qqqqdh/cli의 태그 `v3.1.0`에서 `ollacode-<GOOS>-<GOARCH>.json`과 같은 이름의 `.sig`를 확인한 뒤 확장자가 없는 실행 파일(Windows는 `.exe`)을 받는다. 로컬 묶음과 같은 서명 형식이며 실행 파일은 128 MiB 이하로 제한한다. 서명, 대상, 버전 및 SHA-256 검사에 실패하면 설치하지 않는다.
+
+검사는 `go test -count=1 ./internal/update ./cmd/ollacode-agent-preview`로 실행한다. 다운로드 검사는 모의 응답을 사용한다. 실제 배포 키 발급과 전역 명령 교체는 포함하지 않는다.

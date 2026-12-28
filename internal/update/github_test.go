@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,6 +20,51 @@ func releaseJSON(b []byte) string {
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDownloadNative(t *testing.T) {
+	key, sign := signer(t)
+	const body = "native"
+	base := "https://github.com/qqqqdh/cli/releases/download/v3.1.0/ollacode-" + runtime.GOOS + "-" + runtime.GOARCH
+	exe := base
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	manifest := fmt.Sprintf(`{"version":"3.1.0","os":%q,"arch":%q,"sha256":"%x"}`, runtime.GOOS, runtime.GOARCH, sha256.Sum256([]byte(body)))
+	assets := map[string]string{base + ".json": manifest, base + ".sig": sign([]byte(manifest)), exe: body}
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	calls := 0
+	http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		b, ok := assets[r.URL.String()]
+		if !ok || r.Method != "GET" {
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(b)), Request: r}, nil
+	})
+	check := func(version string, limit int64, wantCalls int, success bool) {
+		t.Helper()
+		calls = 0
+		m, s, b, err := DownloadNative(t.Context(), version, "3.0.0", key, limit)
+		if err == nil {
+			_, err = VerifyNative(m, string(s), key, "3.0.0", strings.NewReader(string(b)))
+		}
+		if calls != wantCalls || (err == nil) != success {
+			t.Fatalf("%s: %d requests, %v", version, calls, err)
+		}
+	}
+	check("../3.1.0", 10, 0, false)
+	check("3.0.0", 10, 0, false)
+	check("3.1.0", 10, 3, true)
+	check("3.1.0", 2, 3, false)
+	assets[exe] = "modified"
+	check("3.1.0", 10, 3, false)
+	assets[base+".sig"] = "invalid"
+	check("3.1.0", 10, 2, false)
+	wrong := strings.Replace(manifest, "3.1.0", "3.2.0", 1)
+	assets[base+".json"], assets[base+".sig"] = wrong, sign([]byte(wrong))
+	check("3.1.0", 10, 2, false)
+}
 
 func TestGitHub(t *testing.T) {
 	b := []byte("fixture")

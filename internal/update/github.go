@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -92,6 +93,42 @@ func download(ctx context.Context, c *http.Client, url string, limit int64) ([]b
 		return nil, fmt.Errorf("GitHub HTTP %d", res.StatusCode)
 	}
 	return limited(res.Body, limit)
+}
+
+// DownloadNative fetches a pinned release. The installer must call VerifyNative
+// on the returned bytes before persisting or executing them.
+func DownloadNative(ctx context.Context, version, current, key string, limit int64) (manifest, sig, binary []byte, err error) {
+	ok, err := newer(version, current)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if !ok {
+		return nil, nil, nil, errors.New("상위 버전 필요")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	client := &http.Client{CheckRedirect: redirect}
+	base := "https://github.com/qqqqdh/cli/releases/download/v" + version + "/ollacode-" + runtime.GOOS + "-" + runtime.GOARCH
+	manifest, err = download(ctx, client, base+".json", 64<<10)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sig, err = download(ctx, client, base+".sig", 4096)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err = verifySignature(manifest, key, string(sig)); err != nil {
+		return nil, nil, nil, err
+	}
+	m, err := jscompat.Parse(manifest)
+	if err != nil || m.Get("version").Text() != version || m.Get("os").Text() != runtime.GOOS || m.Get("arch").Text() != runtime.GOARCH {
+		return nil, nil, nil, errors.New("배포 버전 또는 대상 불일치")
+	}
+	if runtime.GOOS == "windows" {
+		base += ".exe"
+	}
+	binary, err = download(ctx, client, base, limit)
+	return
 }
 
 func github(ctx context.Context, tr http.RoundTripper, current, key string) (string, error) {

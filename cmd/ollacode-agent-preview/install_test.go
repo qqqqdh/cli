@@ -146,6 +146,13 @@ func TestNativeInstall(t *testing.T) {
 		t.Fatal("incomplete backup")
 	}
 	update(false, "install", b, key)
+	update(false, "upgrade", "--github")
+	update(false, "upgrade", "--github", "../3.1.0")
+	put(t, h.UserConfig(), `{"policies":{"ollama":{"network":false}}}`)
+	if err := update(false, "upgrade", "--github", "3.0.0"); !strings.Contains(err.Error(), "권한") {
+		t.Fatal(err)
+	}
+	put(t, h.UserConfig(), "{}")
 	update(false, "rollback")
 	cmd := exec.CommandContext(ctx, live, "study")
 	cmd.Dir = string(h)
@@ -179,7 +186,15 @@ func TestNativeInstall(t *testing.T) {
 		t.Fatal(e)
 	}
 	sign(b, "3.1.0", runtime.GOOS)
-	update(true, "upgrade", b)
+	selfUpdate := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, live, append([]string{"update"}, args...)...)
+		cmd.Dir = string(h)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("installed %v: %s %v", args, out, err)
+		}
+	}
+	selfUpdate("upgrade", b)
 	update(false, "upgrade", a)
 	s, e := loadInstall(dir)
 	if e != nil {
@@ -197,7 +212,7 @@ func TestNativeInstall(t *testing.T) {
 	if e = probeNative(ctx, live, "3.1.0"); e != nil {
 		t.Fatal(e)
 	}
-	update(true, "rollback")
+	selfUpdate("rollback")
 	if e = probeNative(ctx, live, "3.0.0"); e != nil {
 		t.Fatal(e)
 	}

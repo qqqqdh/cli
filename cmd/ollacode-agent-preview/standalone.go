@@ -27,6 +27,7 @@ const standaloneHelp = `ollacode-agent-preview [옵션] | 명령
   mail 팀ID 수신자 메시지 | queue [list|add|show|cancel|resume] | service [status|start|stop]
   mcp help | duo-mcp [--root 폴더] | update [status|check --base-version 버전]
   update install 배포폴더 공개키.pem | update upgrade 배포폴더 | update rollback | update recover
+  update upgrade --github 버전
   update migrate 배포폴더 공개키.pem npm폴더 | update native-status
   sandbox 제공자 파일 요청 (파일 전송) | trio 요청 (세 CLI가 프로젝트 읽기)
   외부 요청과 대기열 실행은 계정 사용량이 발생할 수 있습니다.`
@@ -97,7 +98,7 @@ func standalone(ctx context.Context, h config.Home, dir string, argv []string, i
 		if len(args) == 3 && args[0] == "check" && args[1] == "--base-version" {
 			base = args[2]
 		} else if !slices.Equal(args, []string{"check"}) {
-			return "", errors.New("update status | check --base-version 정식버전 | native-status | install 배포폴더 공개키.pem | upgrade 배포폴더 | rollback | recover")
+			return "", errors.New("update status | check --base-version 정식버전 | native-status | install 배포폴더 공개키.pem | upgrade 배포폴더 | upgrade --github 버전 | rollback | recover")
 		}
 		v, err := update.Check(ctx, root, base)
 		if err != nil {

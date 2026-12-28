@@ -195,8 +195,8 @@ func (s installation) restore(ctx context.Context, dir string) error {
 	return s.save(dir)
 }
 
-// The helper runs outside the managed directory. Commit only after the live path starts.
-func (s installation) switchTo(ctx context.Context, dir string, next *release, data []byte) error {
+// Commit only after the live path starts.
+func (s installation) switchTo(ctx context.Context, dir string, next *release, data []byte, self bool) error {
 	stage := filepath.Join(dir, atomicfile.UUID()+"-"+binaryName())
 	if err := atomicfile.Write(stage, data, 0700); err != nil {
 		return err
@@ -213,7 +213,19 @@ func (s installation) switchTo(ctx context.Context, dir string, next *release, d
 		return err
 	}
 	live := filepath.Join(dir, binaryName())
+	// Windows allows moving the running image but not replacing it in place.
+	// Both the image and this cache entry were verified before the transition.
+	moved := runtime.GOOS == "windows" && self
+	if moved {
+		if err := atomicfile.Rename(live, filepath.Join(dir, s.Active.Digest+".bin")); err != nil {
+			s.Pending = nil
+			return errors.Join(err, s.save(dir))
+		}
+	}
 	if err := atomicfile.Rename(stage, live); err != nil {
+		if moved {
+			return errors.Join(err, s.restore(context.WithoutCancel(ctx), dir))
+		}
 		s.Pending = nil
 		if s.Active == nil {
 			s.Key = ""
@@ -234,8 +246,9 @@ func (s installation) switchTo(ctx context.Context, dir string, next *release, d
 
 func nativeUpdate(ctx context.Context, h config.Home, cwd string, args []string) (string, error) {
 	action := args[0]
-	if len(args) != map[string]int{"install": 3, "migrate": 4, "upgrade": 2, "native-status": 1, "rollback": 1, "recover": 1}[action] {
-		return "", errors.New("update install 배포폴더 공개키.pem | migrate 배포폴더 공개키.pem npm폴더 | upgrade 배포폴더 | rollback | recover | native-status")
+	remote := action == "upgrade" && len(args) >= 2 && args[1] == "--github"
+	if (remote && len(args) != 3) || (!remote && len(args) != map[string]int{"install": 3, "migrate": 4, "upgrade": 2, "native-status": 1, "rollback": 1, "recover": 1}[action]) {
+		return "", errors.New("update install 배포폴더 공개키.pem | migrate 배포폴더 공개키.pem npm폴더 | upgrade 배포폴더 | upgrade --github 버전 | rollback | recover | native-status")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -244,7 +257,7 @@ func nativeUpdate(ctx context.Context, h config.Home, cwd string, args []string)
 	if err != nil {
 		return "", err
 	}
-	if policy.HasSandbox || policy.Denied("read") || (action != "native-status" && (policy.Denied("write") || policy.Denied("shell") || policy.Denied("edit"))) {
+	if policy.HasSandbox || policy.Denied("read") || (remote && policy.Denied("network")) || (action != "native-status" && (policy.Denied("write") || policy.Denied("shell") || policy.Denied("edit"))) {
 		return "", errors.New("독립판 업데이트 권한이 없습니다.")
 	}
 	var summary string
@@ -257,7 +270,7 @@ func nativeUpdate(ctx context.Context, h config.Home, cwd string, args []string)
 		action = "install"
 	}
 	dir := installDir(h)
-	if action != "native-status" && runningLease != nil {
+	if runningLease != nil && action != "native-status" && action != "upgrade" && action != "rollback" {
 		return "", errBusy
 	}
 	if action == "install" {
@@ -344,16 +357,19 @@ func nativeUpdate(ctx context.Context, h config.Home, cwd string, args []string)
 			}
 			s.Key = string(key)
 		}
-		bundle := resolve(args[1])
-		manifest, e := installRead(filepath.Join(bundle, "manifest.json"), 64<<10)
-		if e != nil {
-			return "", e
+		var manifest, sig []byte
+		if remote {
+			manifest, sig, data, err = update.DownloadNative(ctx, args[2], current, s.Key, binaryLimit)
+		} else {
+			bundle := resolve(args[1])
+			manifest, err = installRead(filepath.Join(bundle, "manifest.json"), 64<<10)
+			if err == nil {
+				sig, err = installRead(filepath.Join(bundle, "manifest.sig"), 4096)
+			}
+			if err == nil {
+				data, err = installRead(filepath.Join(bundle, binaryName()), binaryLimit)
+			}
 		}
-		sig, e := installRead(filepath.Join(bundle, "manifest.sig"), 4096)
-		if e != nil {
-			return "", e
-		}
-		data, err = installRead(filepath.Join(bundle, binaryName()), binaryLimit)
 		if err != nil {
 			return "", err
 		}
@@ -366,7 +382,15 @@ func nativeUpdate(ctx context.Context, h config.Home, cwd string, args []string)
 			return "", err
 		}
 	}
-	backup, err := transition(ctx, h, cwd, s, func() error { return s.switchTo(ctx, dir, next, data) })
+	// The update lock protects the handoff to transition's exclusive run lock.
+	self := runningLease != nil
+	if self {
+		if err := runningLease.Close(); err != nil {
+			return "", err
+		}
+		runningLease = nil
+	}
+	backup, err := transition(ctx, h, cwd, s, func() error { return s.switchTo(ctx, dir, next, data, self) })
 	if err != nil {
 		return "", err
 	}

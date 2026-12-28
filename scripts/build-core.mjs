@@ -17,6 +17,11 @@ function windowsMod(tmp){
   const {Dir}=JSON.parse(go(['mod','download','-json',name]));
   const copy=path.join(tmp,'uv'),mod=path.join(tmp,'build.mod');
   fs.cpSync(Dir,copy,{recursive:true});
+  // Go's module cache directories are read-only. Only make the disposable copy writable.
+  fs.chmodSync(copy,0o700);
+  for(const entry of fs.readdirSync(copy,{recursive:true,withFileTypes:true})){
+    if(entry.isDirectory())fs.chmodSync(path.join(entry.parentPath,entry.name),0o700);
+  }
   const file=path.join(copy,'terminal_reader_windows.go');
   const source=fs.readFileSync(file,'utf8');
   if(!source.includes('readc <- buf.Bytes()'))throw Error('Review ultraviolet Windows buffer ownership');

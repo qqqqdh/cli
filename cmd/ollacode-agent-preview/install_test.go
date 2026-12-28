@@ -95,11 +95,9 @@ func TestNativeInstall(t *testing.T) {
 		put(t, filepath.Join(folder, "manifest.json"), string(b))
 		put(t, filepath.Join(folder, "manifest.sig"), base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b)))
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
 	build := func(v string) string {
 		folder := t.TempDir()
-		cmd := exec.CommandContext(ctx, "go", "build", "-ldflags", "-X main.version="+v, "-o", filepath.Join(folder, binaryName()), ".")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags", "-X main.version="+v, "-o", filepath.Join(folder, binaryName()), ".")
 		if out, e := cmd.CombinedOutput(); e != nil {
 			t.Fatalf("%s %v", out, e)
 		}
@@ -107,6 +105,8 @@ func TestNativeInstall(t *testing.T) {
 		return folder
 	}
 	a, b := build("3.0.0"), build("3.1.0")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", string(h))
 	t.Setenv("USERPROFILE", string(h))

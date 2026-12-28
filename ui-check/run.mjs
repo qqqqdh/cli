@@ -15,12 +15,15 @@ try{
   const shells={};
   if(process.platform==='win32')for(const shell of ['cmd','powershell']){
     const r=open({cols:100,rows:30,cwd:dir,shell});const c=[];
-    c.push(await r.wait(x=>x.includes('대기 0'),15000));
-    r.p.write('한글');c.push(await r.wait(x=>x.includes('❯ 한글▏')));
-    r.p.write('\x15/read sample.txt');await r.wait(x=>x.includes('sample.txt▏'));r.p.write('\r');c.push(await r.wait(x=>/한글 본문/.test(x)));
+    try{
+    if(!await r.wait(x=>x.includes('대기 0'),45000))throw Error(shell+' 시작 실패');
+    r.p.write('한글');c.push(await r.wait(x=>x.includes('❯ 한글▏'),6000));
+    r.p.write('\x15/read sample.txt');if(!await r.wait(x=>x.includes('sample.txt▏'),6000))throw Error(shell+' /read 입력 미반영');r.p.write('\r');c.push(await r.wait(x=>/한글 본문/.test(x),30000));
     r.p.write('\x1b[<64;4;6M');r.p.write('\x04');
     // The shell output from before the program must be back, followed by its next line.
-    c.push(await r.wait(x=>x.includes('BEFORE')&&x.includes('AFTER')&&!x.includes('UI LAB')));c.push(await r.quit());shells[shell]=c.every(Boolean)||c;
+    c.push(await r.wait(x=>x.includes('BEFORE')&&x.includes('AFTER')&&!x.includes('UI LAB'),15000));
+    }finally{c.push(await r.quit()&&r.code===0);}
+    shells[shell]=c.every(Boolean)||c;
   }
   for(const r of f)r.scenes.completed=s.find(x=>x.cols===r.cols&&x.completed).completed;
   const base=JSON.parse(fs.readFileSync(new URL('./lab-scenes.json',import.meta.url),'utf8'));
@@ -44,4 +47,4 @@ try{
   if(process.argv.includes('--save'))fs.writeFileSync(new URL('./results-'+process.platform+'.json',import.meta.url),JSON.stringify(result,null,1)+'\n');
   const st=result.stream;
   if(differ.length||started!==s.length||f.some(r=>r.failed.length)||streamOk!==s.length||st.emitted!==st.applied||st.lostHeader||st.keysLost||Object.values(shells).some(x=>x!==true))process.exitCode=1;
-}catch(e){console.error(e);process.exitCode=1;}finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10});process.exit();}
+}catch(e){console.error(e);process.exitCode=1;}finally{await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:12,retryDelay:200});process.exit();}

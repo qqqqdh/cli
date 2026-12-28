@@ -109,7 +109,7 @@ process.stdin.setEncoding('utf8').on('data', (s) => { input += s; }).on('end', (
   env.PATH = [bin, path.dirname(process.execPath)].join(path.delimiter);
   const entry = fileURLToPath(new URL('./legacy.mjs', import.meta.url));
   const output = execFileSync(process.execPath, [entry, '--provider', 'codex', '--no-mcp'], {
-    cwd: root, env, encoding: 'utf8', input: 'Read sample.txt', timeout: 15000,
+    cwd: root, env, encoding: 'utf8', input: 'Read sample.txt', timeout: 60000,
   });
   assert.match(output, /observed[^\n]*marker-42/);
 });

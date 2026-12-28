@@ -1,5 +1,13 @@
 # Go 독립판 시험 설치
 
+### npm 명령과 Go 실행 파일
+
+소스에서 `node scripts/build-core.mjs`를 실행한 뒤 `node bin/ollacode.js --help`로 확인한다. npm의 `ollacode`는 운영체제와 CPU에 맞는 Go 실행 파일을 시작한다. 직접 `bin/ollacode-native-win32-x64.exe` 등을 실행하면 Node.js가 필요 없다. 배포용 여섯 바이너리는 `node scripts/build-core.mjs --all`로 만든다. 대상 바이너리가 없으면 명령은 오류로 종료한다.
+
+대화형 터미널에서는 인수 없이 채팅을 시작한다. 단발 요청에 파일 내용을 전달할 때는 `--file`로 명시한다. JS 도구 호출 루프를 사용하는 이전 동작은 비교용 `test/legacy.mjs`에 남겨 두며 npm 패키지에 포함하지 않는다.
+
+### 격리 설치
+
 격리한 사용자 홈에서만 시험한다. 기존 npm 설치, PATH, 자동 시작 설정을 바꾸지 않는다. `update status`와 `update check --base-version`은 기존 업데이트 채널 조회용이다.
 
 ## 시험 배포물

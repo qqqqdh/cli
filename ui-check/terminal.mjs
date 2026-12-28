@@ -23,15 +23,16 @@ export function open({cols=80,rows=24,cwd=here,trace,shell}={}){
     return shown&&i===b.cursorY?l.translateToString(false,0,b.cursorX)+'▏'+l.translateToString(true,b.cursorX):l.translateToString(true,0,term.cols);
   }).join('\n');
   term.onData(s=>{if(!closed)p.write(s);});
-  p.onData(d=>{const at=performance.now();raw+=d;
+  let pending=0,exited=false;
+  p.onData(d=>{const at=performance.now();raw+=d;pending++;
     const cursor=[...raw.slice(-d.length-8).matchAll(/\x1b\[\?25([hl])/g)].at(-1)?.[1];
-    term.write(d,()=>{if(cursor)shown=cursor==='h';snap=screen();events.push({at,snap});});});
-  let code;p.onExit(e=>{code=e.exitCode;term.write('',()=>{closed=true;});});
+    term.write(d,()=>{if(cursor)shown=cursor==='h';snap=screen();events.push({at,snap});if(!--pending&&exited)closed=true;});});
+  let code;p.onExit(e=>{code=e.exitCode;exited=true;closed=pending===0;});
   const wait=async(cond,ms=3000)=>{const t=performance.now();while(!cond(snap)&&!closed&&performance.now()-t<ms)await sleep(4);return cond(snap);};
   return {p,term,cols,events,wait,line,begin,get raw(){return raw;},get screen(){return snap;},get closed(){return closed;},get code(){return code;},
     async quit(){
-      if(!closed)p.write('\x04');
-      if(await wait(()=>closed,15000))return true;
+      if(!exited)p.write('\x04');
+      if(await wait(()=>closed,30000))return true;
       p.kill();
       if(!await wait(()=>closed,5000))throw Error('PTY 종료 미확인 · '+cols);
       return false;

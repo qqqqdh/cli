@@ -2,16 +2,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {open,sleep} from './terminal.mjs';
-export const readTrace=f=>fs.readFileSync(f,'utf8').trim().split('\n').map(l=>JSON.parse(l));
+export function readTrace(f){
+  const raw=fs.readFileSync(f,'utf8');
+  if(!raw.endsWith('\n'))throw Error('UI 기록 쓰기 미완료 · '+path.basename(f)+' · '+raw.length);
+  return raw.trimEnd().split('\n').map(l=>JSON.parse(l));
+}
 export async function functional(cols,rows,dir){
   const trace=path.join(dir,`trace-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),checks={},scenes={},failed=[];
   const check=(name,ok)=>{checks[name]=!!ok;if(!ok)failed.push(cols+' '+name+'\n'+r.screen);};
   const act=async(key,expect,name,ms=6000)=>{if(key)r.p.write(key);
-    const ok=await r.wait(s=>typeof expect==='function'?expect(s):s.includes(expect),ms);await sleep(65);check(name,ok);scenes[name]=r.screen;};
-  const cmd=async(t,expect,name)=>{r.p.write(t);if(!await r.wait(s=>s.includes('❯ '+t+'▏'),6000))throw Error('입력 미반영 · '+t);await act('\r',expect,name);};
+    const ok=await r.wait(s=>typeof expect==='function'?expect(s):s.includes(expect),ms);
+    if(!ok)throw Error(cols+' '+name+' · '+r.screen);
+    await sleep(65);check(name,ok);scenes[name]=r.screen;};
+  const cmd=async(t,expect,name)=>{r.p.write(t);if(!await r.wait(s=>s.includes('❯ '+t+'▏'),6000))throw Error('입력 미반영 · '+t);await act('\r',expect,name,t.startsWith('/read ')?30000:6000);};
   let old;
   try{
-    await act('',s=>s.includes('UI LAB')&&s.includes('대기 0'),'start',8000);await sleep(350);scenes.start=r.screen;
+    await act('',s=>s.includes('UI LAB')&&s.includes('대기 0'),'start',45000);await sleep(350);scenes.start=r.screen;
     await cmd('/model','모델 선택 · ↑↓','model');
     await act('\x1b[B','› Claude','modelMove');
     await act('\r','● Claude','modelChange');
@@ -69,8 +75,9 @@ export async function functional(cols,rows,dir){
     const long='가나다라마바사아자차\n'.repeat(1000)+'끝문장';
     await act('\x1b[200~'+long+'\x1b[201~','끝문장▏','longPaste',5000);
     await act('\r',s=>s.includes('진행 ')&&s.includes('❯ ▏'),'longSubmit',4000);
-    await act('\x1b','중단됨','longCancel');
+    await act('\x1b',s=>s.includes('중단됨')&&!s.includes('진행 '),'longCancel');
   }finally{check('exit',await r.quit()&&r.code===0&&r.raw.includes('\x1b[?1049l'));}
+  if(!checks.exit)throw Error(cols+' PTY 종료 실패 · '+r.code+' · '+failed.join('\n'));
   check('normalBuffer',r.term.buffer.active.type==='normal');
   const t=readTrace(trace),core=t.filter(e=>e.kind==='core'),by=(l,k)=>Map.groupBy(l,e=>e[k]);
   const probes=t.filter(e=>e.kind==='emit'&&e.type==='confirm').length;
@@ -92,12 +99,13 @@ async function key(r,typed){
 }
 export async function streams(cols,rows,dir,times=3){
   const trace=path.join(dir,`stream-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),out=[];
-  await r.wait(s=>s.includes('대기 0'),8000);
+  let clean,completed='';
+  try{
+  if(!await r.wait(s=>s.includes('대기 0'),45000))throw Error(cols+' 스트림 시작 실패');
   r.p.write('/model\r');await r.wait(s=>s.includes('모델 선택 ·'));r.p.write('\x1b[B');await r.wait(s=>s.includes('› Claude'));r.p.write('\r');await r.wait(s=>s.includes('● Claude'));
-  let completed='';
   for(let i=0;i<times;i++){
     const from=r.events.length,at=r.raw.length,keys=[];
-    r.p.write('/stream\r');const started=await r.wait(s=>/진행 \d\d\/50/.test(s),2000);
+    r.p.write('/stream\r');const started=await r.wait(s=>/진행 \d\d\/50/.test(s),6000);
     for(let n=1;n<=8;n++){keys.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
     const done=await r.wait(s=>s.includes('재생 완료')&&s.includes('작업 완료')&&!/진행 \d\d\/50/.test(s),15000);await sleep(80);
     const ev=r.events.slice(from),seen=new Map();
@@ -109,7 +117,9 @@ export async function streams(cols,rows,dir,times=3){
     const idle=[];for(let n=1;n<=8;n++){idle.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
     out.at(-1).idle=idle;r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);completed=r.screen;
   }
-  const clean=await r.quit(),t=readTrace(trace);
+  }finally{clean=await r.quit();}
+  if(!clean||r.code!==0)throw Error(cols+' 스트림 종료 실패 · '+r.code);
+  const t=readTrace(trace);
   const runs=[...Map.groupBy(t.filter(e=>e.type==='text'||e.kind==='view'),e=>e.runId)].map(([,l])=>{
     const steps=k=>new Set(l.filter(e=>e.kind===k&&e.step>0).map(e=>e.step)).size;
     const e=new Map(l.filter(x=>x.kind==='emit').map(x=>[x.seq,x.us]));

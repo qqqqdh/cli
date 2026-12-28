@@ -1,6 +1,25 @@
 package main
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestClippedScreen(t *testing.T) {
+	for _, name := range []string{"js", "go"} {
+		box := filepath.Join("tmp", "tools-0", name)
+		line := box[:len(box)-1] + "…"
+		for _, input := range []string{line, filepath.ToSlash(line)} {
+			if got := normalizeScreen("result "+input+"\n", box); got != "result <BOX>…\n" {
+				t.Fatal(got)
+			}
+		}
+		other := "tmp/tools-1/g… " + box + "/other"
+		if got := normalizeScreen(other, box); got != other {
+			t.Fatal(got)
+		}
+	}
+}
 
 func TestFetchPort(t *testing.T) {
 	for _, port := range []int{512, 1719, 5060, 6666, 6697, 10080} {

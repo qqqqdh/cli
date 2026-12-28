@@ -170,7 +170,11 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 		if v["undone"], err = snapshot(dir); err != nil {
 			return nil, err
 		}
-		v["screen"] = ansi.ReplaceAllString(spinner.ReplaceAllString(v["screen"].(string), ""), "")
+		screen, ok := v["screen"].(string)
+		if !ok {
+			return nil, fmt.Errorf("missing screen for %s", cases[i].Name)
+		}
+		v["screen"] = normalizeScreen(screen, filepath.Dir(cwd))
 		rows = append(rows, v)
 	}
 	if err = in.Close(); err != nil {
@@ -198,6 +202,13 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 
 var spinner = regexp.MustCompile("\\r[^\\r\\n]*")
 var ansi = regexp.MustCompile("\\x1b\\[[0-9;?]*[A-Za-z]")
+
+func normalizeScreen(screen, box string) string {
+	screen = ansi.ReplaceAllString(spinner.ReplaceAllString(screen, ""), "")
+	// A clipped preview can expose just the first letter of the js/go directory.
+	clipped := box[:len(box)-1] + "…"
+	return strings.NewReplacer(clipped, "<BOX>…", filepath.ToSlash(clipped), "<BOX>…").Replace(screen)
+}
 
 func snapshot(dir string) (map[string]string, error) {
 	files := map[string]string{}

@@ -46,7 +46,7 @@ func main() {
 		cancel()
 		return
 	}
-	code := run(ctx, home, dir, "http://127.0.0.1:11434", os.Args[1:], os.Stdout, os.Stderr)
+	code := run(ctx, home, dir, "", os.Args[1:], os.Stdout, os.Stderr)
 	stopRead()
 	cancel()
 	os.Exit(code)
@@ -132,7 +132,7 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		}
 		return 0
 	}
-	flags := flag.NewFlagSet("ollacode-agent-preview", flag.ContinueOnError)
+	flags := flag.NewFlagSet("ollacode", flag.ContinueOnError)
 	flags.SetOutput(diag)
 	if slices.Equal(args, []string{"-h"}) || slices.Equal(args, []string{"--help"}) {
 		flags.SetOutput(out)
@@ -162,6 +162,7 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 	flags.Func("i", "--image", flags.Lookup("image").Value.Set)
 	record := flags.Bool("usage", false, "모델명·토큰 수·상태를 미리보기 전용 JSONL에 기록")
 	budget := flags.String("budget", "", "요청별 토큰 예산 · 숫자 또는 off · --usage 필요")
+	noMCP := flags.Bool("no-mcp", false, "MCP 자동 연결 없이 한 번 요청")
 	turns := flags.Int("max-turns", 30, "최대 응답 라운드")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -169,14 +170,21 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		}
 		return 1
 	}
-	if !*chatMode && flags.NArg() == 0 && *prompt == "" {
-		explicit := false
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "print" || f.Name == "p" {
-				explicit = true
-			}
-		})
-		if info, e := os.Stdin.Stat(); !explicit && e == nil && info.Mode()&os.ModeCharDevice == 0 {
+	explicit, explicitTurns := false, false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "print", "p":
+			explicit = true
+		case "max-turns":
+			explicitTurns = true
+		}
+	})
+	if !*chatMode && flags.NArg() == 0 && !explicit {
+		info, e := os.Stdin.Stat()
+		if e == nil && info.Mode()&os.ModeCharDevice != 0 && *source == "ollama" {
+			*chatMode = true
+		}
+		if e == nil && info.Mode()&os.ModeCharDevice == 0 {
 			text, e := io.ReadAll(io.LimitReader(os.Stdin, (8<<20)+1))
 			if e != nil || len(text) > 8<<20 {
 				fmt.Fprintln(diag, "표준 입력을 읽을 수 없습니다. 최대 8 MiB입니다.")
@@ -189,7 +197,7 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		valid := provider.Check(*source) == nil && flags.NArg() == 0 && strings.TrimSpace(*prompt) != ""
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "provider", "model", "m", "p", "print", "usage", "budget":
+			case "provider", "model", "m", "p", "print", "usage", "budget", "no-mcp":
 			default:
 				valid = false
 			}
@@ -199,7 +207,23 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 			return 1
 		}
 	}
-	invalidMode := *chatMode == (strings.TrimSpace(*prompt) != "") || (*edit != "" || *save || *clip) && !*chatMode
+	defaults := config.Defaults()
+	if *source == "ollama" && host == "" {
+		loaded, err := home.Load(dir, false)
+		if err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+		defaults = loaded.Config
+		host = defaults.Get("ollamaHost").Text()
+		if *model == "" {
+			*model = defaults.Get("model").Text()
+		}
+		if n, ok := defaults.Get("maxTurns").Num(); ok && n > 0 && !explicitTurns {
+			*turns = int(n)
+		}
+	}
+	invalidMode := *noMCP && *chatMode || *chatMode == (strings.TrimSpace(*prompt) != "") || (*edit != "" || *save || *clip) && !*chatMode
 	if invalidMode || *edit != "" && *read != "" || flags.NArg() != 0 || *source == "ollama" && strings.TrimSpace(*model) == "" || *turns < 1 {
 		flags.Usage()
 		return 1
@@ -259,7 +283,6 @@ func run(ctx context.Context, home config.Home, dir, host string, args []string,
 		fmt.Fprintln(diag, err)
 		return 1
 	}
-	defaults := config.Defaults()
 	numCtx, _ := defaults.Get("numCtx").Num()
 	threshold, _ := defaults.Get("maxToolResultChars").Num()
 	opts := jscompat.NewObject()

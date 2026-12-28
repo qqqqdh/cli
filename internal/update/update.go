@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/qqqqdh/ollacode/internal/atomicfile"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 )
 
@@ -55,19 +56,27 @@ func newer(version, current string) (bool, error) {
 // embedded ASCII whitespace and signatures without trailing padding.
 var signatureText = strings.NewReplacer("-", "+", "_", "/", " ", "", "\t", "", "\r", "", "\n", "")
 
-func verifySignature(b []byte, key, sig string) error {
-	if key == "" || sig == "" {
-		return errors.New("배포 공개키와 서명이 필요합니다.")
-	}
+func publicKey(key string) (ed25519.PublicKey, error) {
 	key = strings.TrimSpace(key)
 	block, rest := pem.Decode([]byte(key))
 	if !strings.HasPrefix(key, "-----BEGIN PUBLIC KEY-----") || block == nil || block.Type != "PUBLIC KEY" || len(rest) != 0 {
-		return errors.New("Ed25519 공개키 필요")
+		return nil, errors.New("Ed25519 공개키 필요")
 	}
 	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
 	pub, ok := parsed.(ed25519.PublicKey)
 	if err != nil || !ok {
-		return errors.New("Ed25519 공개키 필요")
+		return nil, errors.New("Ed25519 공개키 필요")
+	}
+	return pub, nil
+}
+
+func verifySignature(b []byte, key, sig string) error {
+	if key == "" || sig == "" {
+		return errors.New("배포 공개키와 서명이 필요합니다.")
+	}
+	pub, err := publicKey(key)
+	if err != nil {
+		return err
 	}
 	sig = signatureText.Replace(strings.TrimSpace(sig))
 	encoding := base64.StdEncoding
@@ -157,6 +166,74 @@ func readJSON(path string) (*jscompat.Value, error) {
 		return nil, err
 	}
 	return jscompat.Parse(b)
+}
+
+// Configure preserves npm slots for rollback without executing their JS.
+func Configure(root, cwd string, args []string) (string, error) {
+	channel := map[string]any{"file": "GitHub qqqqdh/cli", "github": true}
+	resolve := func(name string) string {
+		if filepath.IsAbs(name) {
+			return name
+		}
+		return filepath.Join(cwd, name)
+	}
+	switch {
+	case len(args) == 1 && args[0] == "off":
+		channel = nil
+	case len(args) == 2 && args[0] == "github":
+	case len(args) == 3 && args[0] == "watch":
+		channel = map[string]any{"file": resolve(args[1])}
+	default:
+		return "", errors.New("update github 공개키.pem | watch manifest.json 공개키.pem | off")
+	}
+	if channel != nil {
+		key, err := readFile(resolve(args[len(args)-1]), 16<<10)
+		if err != nil {
+			return "", err
+		}
+		if _, err = publicKey(string(key)); err != nil {
+			return "", err
+		}
+		channel["key"] = string(key)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	lock := filepath.Join(root, "update.lock")
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(lock)
+	if err = f.Close(); err != nil {
+		return "", err
+	}
+	file := filepath.Join(root, "state.json")
+	state, err := readJSON(file)
+	if errors.Is(err, os.ErrNotExist) {
+		state = jscompat.NewObject()
+	} else if err != nil {
+		return "", err
+	}
+	if state.Kind() != jscompat.Object {
+		return "", errors.New("업데이트 상태 오류")
+	}
+	message := "자동 업데이트 꺼짐"
+	if channel == nil {
+		state.Delete("channel")
+	} else {
+		if err = state.Set("channel", channel); err != nil {
+			return "", err
+		}
+		if err = state.Set("checked", 0); err != nil {
+			return "", err
+		}
+		message = "업데이트 채널 설정 완료 · update check로 확인하세요."
+	}
+	if err := atomicfile.Write(file, state.Bytes(), 0600); err != nil {
+		return "", err
+	}
+	return message, nil
 }
 
 // Check returns the verified candidate version, or "" when already current.

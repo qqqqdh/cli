@@ -107,7 +107,7 @@ process.stdin.setEncoding('utf8').on('data', (s) => { input += s; }).on('end', (
   const env = { ...process.env, USERPROFILE: root, HOME: root, OLLAMA_HOST: 'http://127.0.0.1:1' };
   for (const k of Object.keys(env)) if (k.toLowerCase() === 'path') delete env[k];
   env.PATH = [bin, path.dirname(process.execPath)].join(path.delimiter);
-  const entry = fileURLToPath(new URL('../bin/ollacode.js', import.meta.url));
+  const entry = fileURLToPath(new URL('./legacy.mjs', import.meta.url));
   const output = execFileSync(process.execPath, [entry, '--provider', 'codex', '--no-mcp'], {
     cwd: root, env, encoding: 'utf8', input: 'Read sample.txt', timeout: 15000,
   });

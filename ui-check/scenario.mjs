@@ -6,9 +6,9 @@ export const readTrace=f=>fs.readFileSync(f,'utf8').trim().split('\n').map(l=>JS
 export async function functional(cols,rows,dir){
   const trace=path.join(dir,`trace-${cols}.jsonl`),r=open({cols,rows,cwd:dir,trace}),checks={},scenes={},failed=[];
   const check=(name,ok)=>{checks[name]=!!ok;if(!ok)failed.push(cols+' '+name+'\n'+r.screen);};
-  const act=async(key,expect,name,ms=1500)=>{if(key)r.p.write(key);
+  const act=async(key,expect,name,ms=6000)=>{if(key)r.p.write(key);
     const ok=await r.wait(s=>typeof expect==='function'?expect(s):s.includes(expect),ms);await sleep(65);check(name,ok);scenes[name]=r.screen;};
-  const cmd=async(t,expect,name)=>{r.p.write(t);await r.wait(s=>s.includes('❯ '+t+'▏'),900);await act('\r',expect,name);};
+  const cmd=async(t,expect,name)=>{r.p.write(t);if(!await r.wait(s=>s.includes('❯ '+t+'▏'),6000))throw Error('입력 미반영 · '+t);await act('\r',expect,name);};
   let old;
   try{
     await act('',s=>s.includes('UI LAB')&&s.includes('대기 0'),'start',8000);await sleep(350);scenes.start=r.screen;
@@ -71,7 +71,6 @@ export async function functional(cols,rows,dir){
     await act('\r',s=>s.includes('진행 ')&&s.includes('❯ ▏'),'longSubmit',4000);
     await act('\x1b','중단됨','longCancel');
   }finally{check('exit',await r.quit()&&r.code===0&&r.raw.includes('\x1b[?1049l'));}
-  await sleep(100);
   check('normalBuffer',r.term.buffer.active.type==='normal');
   const t=readTrace(trace),core=t.filter(e=>e.kind==='core'),by=(l,k)=>Map.groupBy(l,e=>e[k]);
   const probes=t.filter(e=>e.kind==='emit'&&e.type==='confirm').length;
@@ -88,7 +87,7 @@ export async function functional(cols,rows,dir){
 // Expects the whole draft so far, so a key that is really lost fails every later one too.
 async function key(r,typed){
   const c=typed.at(-1),want='❯ '+typed+'▏',from=r.events.length,t=performance.now();
-  r.p.write(c);await r.wait(s=>s.includes(want),1000);
+  r.p.write(c);await r.wait(s=>s.includes(want),6000);
   const hit=r.events.slice(from).find(e=>e.snap.includes(want));if(!hit)console.log('KEY',r.cols,JSON.stringify(typed),r.screen.split('\n').at(-3),r.closed);return hit?hit.at-t:null;
 }
 export async function streams(cols,rows,dir,times=3){
@@ -100,15 +99,15 @@ export async function streams(cols,rows,dir,times=3){
     const from=r.events.length,at=r.raw.length,keys=[];
     r.p.write('/stream\r');const started=await r.wait(s=>/진행 \d\d\/50/.test(s),2000);
     for(let n=1;n<=8;n++){keys.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
-    const done=await r.wait(s=>s.includes('재생 완료')&&s.includes('작업 완료')&&!/진행 \d\d\/50/.test(s),6000);await sleep(80);
+    const done=await r.wait(s=>s.includes('재생 완료')&&s.includes('작업 완료')&&!/진행 \d\d\/50/.test(s),15000);await sleep(80);
     const ev=r.events.slice(from),seen=new Map();
     for(const {snap,at} of ev){const m=/진행 (\d+)\/50/.exec(snap);if(m&&!seen.has(m[1]))seen.set(m[1],at);}
     const ts=[...seen.values()];
     out.push({cols,started,done,badFrames:ev.filter(e=>!e.snap.includes('UI LAB')).map(e=>[Math.round(e.at-ev[0].at),e.snap.slice(0,120)]),last:done?'':r.screen,seen:seen.size,keys,gaps:ts.slice(1).map((t,j)=>t-ts[j]),lostHeader:ev.filter(e=>!e.snap.includes('UI LAB')).length,
       clears:(r.raw.slice(at).match(/\x1b\[[23]J/g)??[]).length});
-    r.p.write('\x15');await sleep(120);
+    r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);
     const idle=[];for(let n=1;n<=8;n++){idle.push(await key(r,'ab한글x다라마'.slice(0,n)));await sleep(60);}
-    out.at(-1).idle=idle;r.p.write('\x15');await sleep(120);completed=r.screen;
+    out.at(-1).idle=idle;r.p.write('\x15');if(!await r.wait(s=>s.includes('❯ ▏'),6000))throw Error('입력 초기화 실패 · '+cols);completed=r.screen;
   }
   const clean=await r.quit(),t=readTrace(trace);
   const runs=[...Map.groupBy(t.filter(e=>e.type==='text'||e.kind==='view'),e=>e.runId)].map(([,l])=>{

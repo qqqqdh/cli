@@ -24,22 +24,27 @@ try{
     const env={HOME:home,USERPROFILE:home,NO_COLOR:'1'};for(const k of ['PATH','PATHEXT','SystemRoot','ComSpec','TEMP','TMP','LANG'])if(process.env[k])env[k]=process.env[k];return {home,cwd,env};};
   const run=(kind,args,b,input='',worker=false)=>new Promise((ok,no)=>{
     const c=spawn(process.execPath,args,{cwd:b.cwd,env:b.env,windowsHide:true});let out='',err='';
-    const t=setTimeout(()=>c.kill(),90000);
+    // Allow a single tool's 120s shell deadline to expire before killing the worker.
+    const timeout=worker?150000:90000,t=setTimeout(()=>c.kill(),timeout);
     // Tool workers report each case. Bound stalls independently of the number of cases.
     c.stdout.on('data',x=>{out+=x;if(worker)t.refresh();});c.stderr.on('data',x=>err+=x);c.on('error',no);
-    c.on('close',(code,signal)=>{clearTimeout(t);if(signal)err+=' '+signal+(c.killed?' timeout 90000ms':'');ok({code,out,err});});c.stdin.on('error',()=>{});c.stdin.end(input);});
+    c.on('close',(code,signal)=>{clearTimeout(t);if(signal)err+=' '+signal+(c.killed?' timeout '+timeout+'ms':'');ok({code,out,err});});c.stdin.on('error',()=>{});c.stdin.end(input);});
   const here=path.join(root,'test','diff');
   // 시나리오를 조각으로 나눠 동시에 실행하고 원래 순서로 합칩니다.
   const shards=Math.max(1,Math.min(4,os.availableParallelism()>>1));
   // Run the timed shell alone so concurrent PowerShell startups cannot consume its deadline.
   const timed=scenarios.findIndex(s=>s.name==='shell · 시간 초과');
   assert.ok(timed>=0);
+  assert.equal(scenarios[timed+1].name,'shell · 시간 초과 전 출력');
   const part=async(kind,i)=>{const b=box(kind,'tools-'+i);const r=await run(kind,[path.join(here,'worker.mjs'),trees[kind],path.join(here,'scenarios.mjs'),String(i),String(shards),String(timed)],b,'',true);
     assert.equal(r.code,0,kind+' 조각 '+i+' '+r.err.slice(-1500)+r.out.slice(-500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
   const timedJs=await part('js','timed'),timedGo=await part('go','timed');
   const tool=async kind=>{const parts=await Promise.all(Array.from({length:shards},(_,i)=>part(kind,i)));
-    const results=Array.from({length:scenarios.length-1},(_,i)=>parts[i%shards][Math.floor(i/shards)]);
-    results.splice(timed,0,...(kind==='js'?timedJs:timedGo));
+    const results=Array.from({length:scenarios.length-2},(_,i)=>parts[i%shards][Math.floor(i/shards)]);
+    const probes=kind==='js'?timedJs:timedGo;
+    assert.match(probes[0].results[0].text,/\[timeout\]$/);
+    assert.equal(probes[1].results[0].text,'a\n[timeout]');
+    results.splice(timed,0,...probes);
     assert.deepEqual(results.map(s=>s.name),scenarios.map(s=>s.name));
     return results;};
   const exe=process.platform==='win32'?'.exe':'',fake=path.join(tmp,'fakebin');fs.mkdirSync(fake);
@@ -51,7 +56,7 @@ try{
     assert.equal(r.code,0,kind+' cli '+r.err.slice(-1500));return JSON.parse(fs.readFileSync(path.join(b.cwd,'result.json'),'utf8'));};
   const bridge=process.env.OLLACODE_DESKTOP??path.join(root,'..','ollacode.mjs'),hasBridge=fs.existsSync(bridge);
   const app=k=>hasBridge?desktop(bridge,trees[k],()=>box(k,'app-'+label())):[];
-  const [cliJs,cliGo,appJs,appGo,js,go,...talk]=await Promise.all([cli('js'),cli('go'),app('js'),app('go'),tool('js'),tool('go'),...['js','go'].map(k=>chat(b=>run(k,[path.join(trees[k],'bin','ollacode.js'),...b.args],b),()=>box(k,'chat-'+label())))]);
+  const [cliJs,cliGo,appJs,appGo,js,go,...talk]=await Promise.all([cli('js'),cli('go'),app('js'),app('go'),tool('js'),tool('go'),...['js','go'].map(k=>chat(b=>run(k,[k==='js'?path.join(base,'bin','ollacode.js'):path.join(root,'test','legacy.mjs'),...b.args],b),()=>box(k,'chat-'+label())))]);
   let bad=0;
   const firstDiff=(a,b)=>{const x=JSON.stringify(a),y=JSON.stringify(b);let i=0;while(x[i]===y[i]&&i<x.length)i++;return x.slice(Math.max(0,i-80),i+160)+' || GO '+y.slice(Math.max(0,i-80),i+160);};
   const same=(name,a,b)=>{try{assert.deepEqual(b,a);}catch{bad++;if(process.env.GITHUB_ACTIONS)console.log('::error::'+(name+' JS '+firstDiff(a,b)).replace(/[\r\n]/g,' '));console.log('DIFF '+name+'\n  JS '+JSON.stringify(a).slice(0,700)+'\n  GO '+JSON.stringify(b).slice(0,700));}};

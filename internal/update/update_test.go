@@ -34,6 +34,36 @@ func signer(t *testing.T) (string, func([]byte) string) {
 	}
 }
 
+func TestConfigureChannel(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "updates")
+	key, _ := signer(t)
+	put(t, filepath.Join(dir, "trusted.pem"), []byte(key))
+	state := filepath.Join(root, "state.json")
+	put(t, state, map[string]any{"active": "keep", "checked": 42})
+	for _, args := range [][]string{{"github", "trusted.pem"}, {"watch", "manifest.json", "trusted.pem"}, {"off"}} {
+		if _, err := Configure(root, dir, args); err != nil {
+			t.Fatal(err)
+		}
+		s, err := readJSON(state)
+		if err != nil || s.Get("active").Text() != "keep" {
+			t.Fatal("lost active slot", err)
+		}
+		c := s.Get("channel")
+		if args[0] == "off" {
+			if c != nil {
+				t.Fatal("channel retained")
+			}
+		} else if c.Get("key").Text() != key || c.Get("github").Truthy() != (args[0] == "github") {
+			t.Fatal("channel mismatch")
+		}
+	}
+	put(t, filepath.Join(dir, "trusted.pem"), []byte("invalid"))
+	if _, err := Configure(root, dir, []string{"github", "trusted.pem"}); err == nil {
+		t.Fatal("accepted invalid key")
+	}
+}
+
 func put(t *testing.T, path string, value any) []byte {
 	t.Helper()
 	b, ok := value.([]byte)

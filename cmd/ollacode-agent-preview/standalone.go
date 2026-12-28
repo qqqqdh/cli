@@ -20,7 +20,8 @@ import (
 )
 
 var version = "2.1.0-alpha.0" // overridden by -ldflags -X main.version=...
-const standaloneHelp = `ollacode-agent-preview [옵션] | 명령
+const standaloneHelp = `ollacode [옵션] | 명령
+  /team start A | B | C · 대화형 팀 작업
   doctor [--compat] | setup | -v | --version | study | collab
   project-check | trust [allow|revoke|status] | skills [검색어] | usage [개수|all|cost|audit]
   checkpoint [list|save|restore ID] | diff [--staged] [파일] | isolate JS파일
@@ -78,6 +79,19 @@ func standalone(ctx context.Context, h config.Home, dir string, argv []string, i
 			return nativeUpdate(ctx, h, dir, args)
 		}
 		root := filepath.Join(h.Dir(), "updates")
+		if slices.Equal(args, []string{"github"}) {
+			return "GitHub 자동 설치에는 신뢰한 공개키가 필요합니다. update github 공개키.pem", nil
+		}
+		if len(args) > 0 && (args[0] == "github" || args[0] == "off" || args[0] == "watch") {
+			policy, err := h.Policy("ollama")
+			if err != nil {
+				return "", err
+			}
+			if policy.HasSandbox || policy.Denied("read") || policy.Denied("write") || policy.Denied("edit") {
+				return "", errors.New("업데이트 설정 권한이 없습니다.")
+			}
+			return update.Configure(root, dir, args)
+		}
 		if len(args) == 0 || slices.Equal(args, []string{"status"}) {
 			var state struct{ Channel struct{ File string } }
 			f, e := os.Open(filepath.Join(root, "state.json"))
@@ -92,9 +106,9 @@ func standalone(ctx context.Context, h config.Home, dir string, argv []string, i
 			if channel == "" {
 				channel = "꺼짐"
 			}
-			return "Go 미리보기 " + version + " · npm 업데이트 채널 " + channel, nil
+			return "Go " + version + " · npm 자동 업데이트 채널 " + channel, nil
 		}
-		base := version
+		base, _, _ := strings.Cut(version, "-")
 		if len(args) == 3 && args[0] == "check" && args[1] == "--base-version" {
 			base = args[2]
 		} else if !slices.Equal(args, []string{"check"}) {

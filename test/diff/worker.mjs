@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-const [root,scenarioFile,shard='0',shards='1',timed='-1']=process.argv.slice(2);
+const [root,scenarioFile,shard='0',shards='1',timed='-2']=process.argv.slice(2);
 process.stdout.columns=100;
 const load=n=>import(pathToFileURL(path.join(root,'src',n+'.js')).href);
 const {scenarios}=await import(pathToFileURL(scenarioFile).href);
@@ -12,7 +12,7 @@ const [{Agent},{DEFAULT_CONFIG},{SkillRegistry},{McpManager},{parseToolCall,tool
 const project=process.cwd(),real=process.stdout.write.bind(process.stdout),out=[];
 const tree=dir=>Object.fromEntries(fs.readdirSync(dir,{recursive:true}).map(f=>[f.replaceAll('\\','/'),path.join(dir,f)])
   .filter(([,p])=>fs.lstatSync(p).isFile()).map(([f,p])=>[f,createHash('sha256').update(fs.readFileSync(p)).digest('hex')]).sort());
-const cases=shard==='timed'?[scenarios[+timed]]:scenarios.filter((_,i)=>i!==+timed).filter((_,i)=>i%shards===+shard);
+const cases=shard==='timed'?scenarios.slice(+timed,+timed+2):scenarios.filter((_,i)=>i!==+timed&&i!==+timed+1).filter((_,i)=>i%shards===+shard);
 for(const s of cases){
   real(s.name+'\n');
   const cwd=path.join(project,'case');
@@ -33,6 +33,7 @@ for(const s of cases){
   process.stdout.write=(b,...r)=>{screen+=b;r.find(f=>typeof f==='function')?.();return true;};
   const results=[];
   try{for(const [name,args] of s.calls){
+    if(name==='run_shell')real('run_shell\n');
     const {call}=parseToolCall({function:{name,arguments:args}}),a=call.function.arguments;
     const invalid=toolInputError(name,a,handlers,agent.mcp);
     results.push(invalid?{invalid}:await agent.executeTool(name,a,handlers,new AbortController().signal));

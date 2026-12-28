@@ -9,8 +9,8 @@ fs.writeFileSync(path.join(dir,'control.txt'),'\x1b[31m빨강\x07');
 fs.writeFileSync(path.join(dir,'sample.txt'),'한글 본문\r\n둘째 줄');
 const q=(a,p)=>{a=a.filter(x=>x!=null).sort((x,y)=>x-y);return +a[Math.max(0,Math.ceil(a.length*p)-1)].toFixed(2);};
 try{
-  // Functional replays run side by side; anything timed runs alone afterwards.
-  const f=await Promise.all(sizes.map(([w,h])=>functional(w,h,dir)));
+  // Each replay owns its PTY until the trace has flushed.
+  const f=[];for(const [w,h] of sizes)f.push(await functional(w,h,dir));
   const s=[];for(const [w,h] of sizes)s.push(...await streams(w,h,dir));
   const shells={};
   if(process.platform==='win32')for(const shell of ['cmd','powershell']){
@@ -43,5 +43,5 @@ try{
     a.forEach((l,i)=>{if(l!==b[i])console.log('DIFF',d,i,'\n  lab '+l+'\n  now '+b[i]);});}
   if(process.argv.includes('--save'))fs.writeFileSync(new URL('./results-'+process.platform+'.json',import.meta.url),JSON.stringify(result,null,1)+'\n');
   const st=result.stream;
-  if(f.some(r=>r.failed.length)||streamOk!==s.length||st.emitted!==st.applied||st.lostHeader||st.keysLost||Object.values(shells).some(x=>x!==true))process.exitCode=1;
-}catch(e){console.error(e);process.exitCode=1;}finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});process.exit();}
+  if(differ.length||started!==s.length||f.some(r=>r.failed.length)||streamOk!==s.length||st.emitted!==st.applied||st.lostHeader||st.keysLost||Object.values(shells).some(x=>x!==true))process.exitCode=1;
+}catch(e){console.error(e);process.exitCode=1;}finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10});process.exit();}

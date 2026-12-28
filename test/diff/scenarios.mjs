@@ -51,7 +51,8 @@ const shells=[
   sh('한글과 표준 오류',"Write-Output '안녕'; [Console]::Error.WriteLine('오류')","echo 안녕; echo 오류 >&2"),sh('출력 없음','$null','true'),sh('없는 명령','no-such-command-qa'),
   sh('실패 코드','cmd /c exit 7','exit 7'),sh('256 KiB 정확히',out(262144)),sh('256 KiB 초과',out(262145)),sh('한글 중간에서 잘림',`node -e "process.stdout.write('가'.repeat(100000))"`),
   sh('잘못된 UTF-8',`node -e "process.stdout.write(Buffer.from([97,0xed,0x95,98,0xff,0xf0,0x9f,0x98,99]))"`),
-  sh('시간 초과',"Write-Output 'a'; Start-Sleep 20","echo a; sleep 20",{args:{timeout_ms:2500}}),
+  sh('시간 초과',"Start-Sleep 20","sleep 20",{args:{timeout_ms:2500}}),
+  sh('시간 초과 전 출력',"Write-Output 'a'; Start-Sleep 60","echo a; sleep 20",{args:{timeout_ms:win?15000:2500}}),
   sh('작업 폴더와 환경','(Get-Location).Path; $env:HOME','pwd; echo $HOME'),
   {name:'shell · 승인과 항상 허용',answers:[{allow:true,always:true},{allow:false,reason:'그만'}],calls:[['run_shell',{command:'echo 1'}],['run_shell',{command:'echo 1'}],['run_shell',{command:'echo 2'}]]},
 ];

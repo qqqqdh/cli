@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import {pathToFileURL} from 'node:url';
+
 
 const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
 const dir=path.resolve(process.env.OLLACODE_ARTIFACTS||'dist');
@@ -15,10 +15,10 @@ const npm=(cwd,...args)=>execFileSync(process.execPath,[process.env.npm_execpath
 try{
   const [pack]=JSON.parse(npm(process.cwd(),'pack','--json','--ignore-scripts','--pack-destination',dir));
   const file=path.join(dir,pack.filename);
-  assert.ok(pack.files.some(f=>f.path==='src/team.js'));
-  // 한 플랫폼이라도 코어가 빠지거나 버전이 다르면 패키지를 만들지 않습니다.
+  assert.ok(!pack.files.some(f=>f.path.startsWith('src/')||f.path.startsWith('bin/ollacode-core-')));
+  // 한 플랫폼이라도 Go CLI가 빠지거나 버전이 다르면 패키지를 만들지 않습니다.
   for(const p of ['win32','darwin','linux'])for(const a of ['x64','arm64']){
-    const name=`bin/ollacode-core-${p}-${a}${p==='win32'?'.exe':''}`;
+    const name=`bin/ollacode-native-${p}-${a}${p==='win32'?'.exe':''}`;
     assert.ok(pack.files.some(f=>f.path===name),name+' 누락 · npm run build:core -- --all');
     assert.ok(fs.readFileSync(name).includes(pkg.version),name+' 버전 불일치');
   }
@@ -28,10 +28,9 @@ try{
   const run=(...args)=>execFileSync(process.execPath,[cli,...args],{cwd:tmp,env,encoding:'utf8',timeout:20000}).trim();
   assert.equal(run('--version'),pkg.version);
   assert.match(run('--help'),/team start/);
-  fs.writeFileSync(path.join(tmp,'hello.txt'),'설치 확인');
-  assert.match(execFileSync(process.execPath,['--input-type=module','-e',
-    `import {builtinTools} from ${JSON.stringify(pathToFileURL(path.join(tmp,'node_modules',pkg.name,'src','tools.js')).href)};
-    console.log(await builtinTools.find(t=>t.name==='read_file').run({path:'hello.txt'},{cwd:process.cwd()}))`],{cwd:tmp,env,encoding:'utf8',timeout:20000}),/1\t설치 확인/);
+  execFileSync(process.execPath,['test/native-entry.test.js'],{env:{...env,OLLACODE_TEST_INSTALLED_BIN:cli},stdio:'inherit',timeout:150000});
+  const native=path.join(path.dirname(cli),`ollacode-native-${process.platform}-${process.arch}${process.platform==='win32'?'.exe':''}`);
+  assert.equal(execFileSync(native,['--help'],{cwd:tmp,env:{...env,PATH:''},encoding:'utf8'}).trim(),run('--help'));
   assert.match(run('update','status'),/자동 업데이트/);
   assert.match(run('update','github'),/GitHub/);
   assert.match(run('update','off'),/꺼짐/);

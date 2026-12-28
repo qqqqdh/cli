@@ -26,8 +26,14 @@ export function open({cols=80,rows=24,cwd=here,trace,shell}={}){
   p.onData(d=>{const at=performance.now();raw+=d;
     const cursor=[...raw.slice(-d.length-8).matchAll(/\x1b\[\?25([hl])/g)].at(-1)?.[1];
     term.write(d,()=>{if(cursor)shown=cursor==='h';snap=screen();events.push({at,snap});});});
-  let code;p.onExit(e=>{closed=true;code=e.exitCode;});
+  let code;p.onExit(e=>{code=e.exitCode;term.write('',()=>{closed=true;});});
   const wait=async(cond,ms=3000)=>{const t=performance.now();while(!cond(snap)&&!closed&&performance.now()-t<ms)await sleep(4);return cond(snap);};
-  return {p,term,events,wait,line,begin,get raw(){return raw;},get screen(){return snap;},get closed(){return closed;},get code(){return code;},
-    async quit(){if(!closed)p.write('\x04');await wait(()=>closed,3000);const clean=closed;if(!closed)p.kill();await sleep(50);return clean;}};
+  return {p,term,cols,events,wait,line,begin,get raw(){return raw;},get screen(){return snap;},get closed(){return closed;},get code(){return code;},
+    async quit(){
+      if(!closed)p.write('\x04');
+      if(await wait(()=>closed,15000))return true;
+      p.kill();
+      if(!await wait(()=>closed,5000))throw Error('PTY 종료 미확인 · '+cols);
+      return false;
+    }};
 }

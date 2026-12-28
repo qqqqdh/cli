@@ -172,7 +172,7 @@ test('print mode honors its round budget, returns incomplete, and does not charg
     provider: 'ollama', model: 'fixture', think: true, warmup: false, maxTurns: 1, externalSkillDirs: [],
     ollamaHost: 'http://127.0.0.1:' + server.address().port,
   }));
-  const bin = fileURLToPath(new URL('../bin/ollacode.js', import.meta.url));
+  const bin = fileURLToPath(new URL('./legacy.mjs', import.meta.url));
   await assert.rejects(promisify(execFile)(process.execPath, [bin, '--no-mcp', '--max-turns', '2', '-p', 'list'],
     { cwd: root, env: { ...process.env, HOME: root, USERPROFILE: root }, timeout: 30000 }), err => {
       assert.equal(err.code, 2);

@@ -46,7 +46,7 @@ func models(t *testing.T) (address string, requests func() []string) {
 // duoPair registers the server of 2.0.22 and the Go one with the same home and folder.
 func duoPair(t *testing.T, env map[string]string) (m *Manager, home string, asked func() []string) {
 	t.Helper()
-	script, _ := filepath.Abs("../../bin/ollacode.js")
+	script, _ := filepath.Abs("../../test/legacy.mjs")
 	if _, err := os.Stat(script); err != nil {
 		t.Skip("기준 JS가 없습니다")
 	}

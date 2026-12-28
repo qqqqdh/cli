@@ -95,7 +95,7 @@ func serve(flags []string) {
 		c.Stdout = os.Stdout
 		c.Start()
 	}
-	in := bufio.NewReader(os.Stdin)
+	in, late := bufio.NewReader(os.Stdin), ""
 	send := func(format string, a ...any) { fmt.Printf(format+"\n", a...) }
 	for {
 		line, err := in.ReadBytes('\n')
@@ -120,7 +120,11 @@ func serve(flags []string) {
 				os.WriteFile(flags[i+1]+".cancelled", nil, 0o600)
 			}
 		}
-		if len(m.ID) == 0 {
+		if m.Method == "notifications/cancelled" && len(late) > 0 { // sent before the server heard of it
+			fmt.Print(late)
+			late = ""
+		}
+		if len(m.ID) == 0 || m.Method == "ping" && has("deaf") {
 			continue
 		}
 		switch m.Method {
@@ -166,6 +170,22 @@ func serve(flags []string) {
 					send(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":%s,"progress":%d,"total":5,"message":"단계"}}`, m.Params.Meta.ProgressToken, i+1)
 				}
 				result = replies["text"]
+			case "burst", "burst-crash", "burst-late": // the end follows the last notification at once
+				var b strings.Builder
+				for i := range 5 {
+					fmt.Fprintf(&b, `{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":%s,"progress":%d,"total":5,"message":"단계"}}`+"\n", m.Params.Meta.ProgressToken, i+1)
+				}
+				if name == "burst-late" {
+					late = b.String()
+					continue
+				}
+				if name == "burst-crash" {
+					fmt.Print(b.String())
+					os.Exit(1)
+				}
+				fmt.Fprintf(&b, `{"jsonrpc":"2.0","id":%s,"result":%s}`+"\n", m.ID, replies["text"])
+				fmt.Print(b.String())
+				continue
 			}
 			if result == "" {
 				send(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"모르는 도구 %s"}}`, m.ID, name)
@@ -764,6 +784,88 @@ func TestProgressMovesTheDeadline(t *testing.T) {
 	}
 	if _, err := s.call(short(t), "hang", nil, 200*time.Millisecond, nil); err != errTimeout {
 		t.Fatal(err)
+	}
+}
+
+// Whatever the server reported before its answer, or before it died, has reached the
+// caller when the call returns, in order, and nothing comes later.
+func TestProgressBeforeTheEndIsKept(t *testing.T) {
+	t.Parallel()
+	check := func(s *session, tool string, want error) {
+		t.Helper()
+		var got []Progress // without a lock: a late report would be a race
+		_, err := s.call(short(t), tool, nil, time.Minute, func(p Progress) { got = append(got, p) })
+		if err != want || len(got) != 5 {
+			t.Fatal(tool, err, got)
+		}
+		for i, p := range got {
+			if p != (Progress{float64(i + 1), 5, "단계"}) {
+				t.Fatal(tool, got)
+			}
+		}
+	}
+	s, err := open(short(t), stdio(t), &tail{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	for range 200 {
+		check(s, "burst", nil)
+	}
+	s.tap.mu.Lock()
+	left := len(s.tap.calls) + len(s.tap.results)
+	s.tap.mu.Unlock()
+	if left != 0 {
+		t.Error("끝난 호출이 남았습니다", left)
+	}
+	for range 5 {
+		s, err := open(short(t), stdio(t), &tail{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(s, "burst-crash", errClosed)
+		s.close()
+	}
+}
+
+// The same holds for a call that is stopped, if the server still answers.
+func TestProgressBeforeTheStopIsKept(t *testing.T) {
+	t.Parallel()
+	s, err := open(short(t), stdio(t), &tail{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	for range 20 {
+		var got []Progress
+		if _, err := s.call(short(t), "burst-late", nil, 20*time.Millisecond, func(p Progress) { got = append(got, p) }); err != errTimeout || len(got) != 5 {
+			t.Fatal(err, got)
+		}
+		ctx, cancel := context.WithCancel(short(t))
+		time.AfterFunc(20*time.Millisecond, cancel)
+		got = nil
+		if _, err := s.call(ctx, "burst-late", nil, time.Minute, func(p Progress) { got = append(got, p) }); err != context.Canceled || len(got) != 5 {
+			t.Fatal(err, got)
+		}
+	}
+	deaf, err := open(short(t), stdio(t, "deaf"), &tail{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deaf.close()
+	from := time.Now()
+	if _, err := deaf.call(short(t), "hang", nil, 20*time.Millisecond, func(Progress) {}); err != errTimeout {
+		t.Fatal(err)
+	}
+	if took := time.Since(from); took > drainTime+2*time.Second {
+		t.Error("응답 없는 서버를 오래 기다렸습니다", took)
+	}
+	from = time.Now()
+	if _, err := deaf.call(short(t), "hang", nil, 20*time.Millisecond, nil); err != errTimeout || time.Since(from) >= drainTime {
+		t.Error("알림을 받지 않는 호출이 기다렸습니다", err, time.Since(from))
+	}
+	if r, err := deaf.call(short(t), "text", nil, time.Minute, nil); err != nil || r.IsError {
+		t.Error("중단한 뒤 서버를 쓸 수 없습니다", r, err)
 	}
 }
 

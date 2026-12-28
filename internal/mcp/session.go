@@ -362,6 +362,9 @@ func (s *session) send(ctx context.Context, timeout time.Duration, progress func
 	if err != nil && s.closing.Err() != nil && s.process == nil {
 		s.tap.cancelled(token, time.Second)
 	}
+	if err != nil && ctx.Err() != nil && progress != nil {
+		s.drain(token)
+	}
 	raw := s.tap.take(token)
 	if err != nil {
 		return nil, explain(ctx, err)
@@ -370,6 +373,18 @@ func (s *session) send(ctx context.Context, timeout time.Duration, progress func
 		return jscompat.From(typed)
 	}
 	return jscompat.Parse(raw)
+}
+
+// drainTime is how long a stopped call waits for the last reports of its server.
+const drainTime = time.Second
+
+// drain reads what the server reported before it heard that the call was stopped: its
+// answer to a ping comes after that. A server that is silent costs the caller drainTime.
+func (s *session) drain(token string) {
+	ctx, cancel := context.WithTimeout(s.closing, drainTime)
+	defer cancel()
+	s.tap.cancelled(token, drainTime)
+	_ = s.Ping(ctx, nil)
 }
 
 func explain(ctx context.Context, err error) error {

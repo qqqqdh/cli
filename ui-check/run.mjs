@@ -1,4 +1,4 @@
-// 사용법: npm --prefix ui-check run check [-- --save]   (먼저 node scripts/build-core.mjs --ui)
+// 사용법: npm --prefix ui-check run check [-- --save]   (먼저 go run ./scripts --ui)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

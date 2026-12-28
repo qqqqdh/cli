@@ -108,7 +108,7 @@ Codex를 사용하려면 Codex CLI에 로그인한 뒤 작업할 폴더에서 `o
 
 ### 배포 검증
 
-Node.js 22.19 이상과 Git을 사용합니다. 코드 탐색은 Windows x64 바이너리를 포함하며 다른 플랫폼에서 소스 실행 시 Go 1.25 이상이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist/<플랫폼>-<아키텍처> 아래에 플랫폼별 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 Windows x64 예시로 `npm install -g ./dist/win32-x64/ollama-agent-cli-2.1.0-alpha.0.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.10 태그는 검증 성공 후 정식 릴리스를 만듭니다.
+Go 1.26에서 `go build -o bin/ollacode.exe ./cmd/ollacode-agent-preview`로 직접 빌드할 수 있습니다. Windows 콘솔 입력 처리도 이 경로에 포함됩니다. 버전을 포함한 로컬 빌드는 `go run ./scripts`, 여섯 플랫폼의 npm 설치 파일 생성은 `go run ./scripts pack`으로 실행합니다. 이 과정은 Node 없이 동작합니다. 기존 JS 동작과의 비교 및 실제 npm 설치 검증에는 Node.js 22.19 이상, npm과 Git이 필요합니다. `npm ci`, `npm run verify`, `npm run release:check` 순서로 검증합니다. 마지막 명령은 dist/<플랫폼>-<아키텍처> 아래에 플랫폼별 tarball과 SHA-256 파일을 만들고 새 임시 폴더에 설치해 확인합니다. 패키지는 Windows x64 예시로 `npm install -g ./dist/win32-x64/ollama-agent-cli-2.1.0-alpha.0.tgz`로 설치할 수 있습니다. 개발용 npm link와 같은 명령 이름을 사용합니다. GitHub Actions는 Node 22·24와 세 운영체제에서 검증하도록 구성했으며 2.0.10 태그는 검증 성공 후 정식 릴리스를 만듭니다.
 
 ### 터미널 작업 흐름
 

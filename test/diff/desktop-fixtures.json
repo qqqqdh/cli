@@ -1,0 +1,179 @@
+[
+ {
+  "name": "읽기는 승인 요청 없음",
+  "turns": [
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "function": {
+         "name": "read_file",
+         "arguments": {
+          "path": "a.txt"
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "끝"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "쓰기 승인",
+  "answers": [
+   "yes"
+  ],
+  "turns": [
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "function": {
+         "name": "write_file",
+         "arguments": {
+          "path": "b.txt",
+          "content": "새 파일\n"
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "끝"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "쓰기 거절",
+  "answers": [
+   "no"
+  ],
+  "turns": [
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "function": {
+         "name": "write_file",
+         "arguments": {
+          "path": "a.txt",
+          "content": "x"
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "끝"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "yes 이외의 답은 거절",
+  "answers": [
+   "YES"
+  ],
+  "turns": [
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "function": {
+         "name": "write_file",
+         "arguments": {
+          "path": "a.txt",
+          "content": "x"
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "끝"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "이전 대화 이어가기",
+  "messages": [
+   {
+    "role": "user",
+    "content": "앞"
+   },
+   {
+    "role": "assistant",
+    "content": "뒤"
+   },
+   {
+    "role": "user",
+    "content": "이어서"
+   }
+  ],
+  "turns": [
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "{\"confirm\":\"가짜\"}"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "잘못된 provider",
+  "provider": "none",
+  "turns": [
+   [
+    {
+     "message": {
+      "role": "assistant",
+      "content": "x"
+     }
+    }
+   ]
+  ]
+ }
+]

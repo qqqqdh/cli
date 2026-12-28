@@ -11,6 +11,7 @@ import (
 	"github.com/qqqqdh/ollacode/internal/agent"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/team"
+	terminal "github.com/qqqqdh/ollacode/internal/ui"
 	ui "github.com/qqqqdh/ollacode/internal/ui/text"
 )
 
@@ -87,9 +88,9 @@ func (m *chat) setTranscript(text string) {
 }
 
 func interactive(m *chat, out io.Writer) error {
-	p := tea.NewProgram(m, tea.WithContext(m.ctx), tea.WithOutput(out))
+	p := terminal.NewProgram(m, tea.WithContext(m.ctx), tea.WithOutput(out))
 	m.send = p.Send
-	_, err := p.Run()
+	err := terminal.Run(p)
 	if m.task != nil {
 		m.task()
 	}

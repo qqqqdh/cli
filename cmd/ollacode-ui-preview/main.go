@@ -59,7 +59,7 @@ func run() error {
 	screen := ui.NewScreen(engine)
 	program := ui.New(screen, trace)
 	go engine.Forward(func(e preview.Event) { program.Send(e) })
-	if _, err := program.Run(); err != nil {
+	if err := ui.Run(program); err != nil {
 		return err
 	}
 	if screen.Missing > 0 {

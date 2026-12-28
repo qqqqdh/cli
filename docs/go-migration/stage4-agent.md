@@ -42,7 +42,7 @@ go build -o dist/ollacode-agent-preview.exe ./cmd/ollacode-agent-preview
 go vet ./internal/agent ./cmd/ollacode-agent-preview
 go test -count=1 -cover ./internal/agent ./cmd/ollacode-agent-preview ./internal/convo ./internal/ollama
 go test -race -count=2 ./internal/agent ./cmd/ollacode-agent-preview
-node scripts/build-core.mjs
+go run ./scripts
 node --test test/tool-rounds.test.js test/context.test.js
 node scripts/chat-test.mjs .
 node scripts/chat-test.mjs . --escape

@@ -30,7 +30,7 @@ func New(s *Screen, trace Trace, opts ...tea.ProgramOption) *tea.Program {
 		}
 		return msg
 	}
-	return tea.NewProgram(&program{s: s, trace: trace}, append([]tea.ProgramOption{tea.WithFPS(60), tea.WithFilter(filter)}, opts...)...)
+	return NewProgram(&program{s: s, trace: trace}, append([]tea.ProgramOption{tea.WithFPS(60), tea.WithFilter(filter)}, opts...)...)
 }
 
 func (p *program) Init() tea.Cmd { return nil }

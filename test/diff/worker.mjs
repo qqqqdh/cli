@@ -5,6 +5,11 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 const [root,scenarioFile,shard='0',shards='1',timed='-2']=process.argv.slice(2);
+if(root==='--list'){
+  const {scenarios}=await import(pathToFileURL(scenarioFile).href);
+  fs.writeFileSync(1,JSON.stringify(scenarios.map(s=>s.name)));
+  process.exit();
+}
 process.stdout.columns=100;
 const load=n=>import(pathToFileURL(path.join(root,'src',n+'.js')).href);
 const {scenarios}=await import(pathToFileURL(scenarioFile).href);

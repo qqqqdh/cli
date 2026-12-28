@@ -2,11 +2,13 @@
 
 ### npm 명령과 Go 실행 파일
 
-소스에서 `node scripts/build-core.mjs`를 실행한 뒤 `npm start -- --help`로 확인한다. 로컬 빌드 경로는 모든 운영체제에서 `bin/ollacode.exe`로 통일한다. `npm run release:check`는 `dist/{win32,darwin,linux}-{x64,arm64}/`에 각각 설치 파일을 만든다. 환경과 일치하는 폴더의 tgz를 선택한다. 설치된 `ollacode`는 Go 바이너리로 바로 연결되며 실행 중 Node.js가 필요 없다. 다른 플랫폼의 패키지는 npm이 설치 전에 거부한다.
+소스에서 `go run ./scripts`를 실행한 뒤 `npm start -- --help`로 확인한다. 로컬 빌드 경로는 모든 운영체제에서 `bin/ollacode.exe`로 통일한다. `npm run release:check`는 `dist/{win32,darwin,linux}-{x64,arm64}/`에 각각 설치 파일을 만든다. 환경과 일치하는 폴더의 tgz를 선택한다. 설치된 `ollacode`는 Go 바이너리로 바로 연결되며 실행 중 Node.js가 필요 없다. 다른 플랫폼의 패키지는 npm이 설치 전에 거부한다.
 
 대화형 터미널에서는 인수 없이 채팅을 시작한다. 단발 요청에 파일 내용을 전달할 때는 `--file`로 명시한다. JS 도구 호출 루프를 사용하는 이전 동작은 비교용 `test/legacy.mjs`에 남겨 두며 npm 패키지에 포함하지 않는다.
 
-Windows에서는 위 빌드 명령을 사용한다. 입력 라이브러리의 콘솔 버퍼 재사용 문제를 피하기 위해 임시 모듈 사본에서 전달 시점에 바이트를 복사한다. 저장소와 모듈 캐시의 의존성 원본은 변경하지 않는다. 일반 `go build`에는 이 수정이 없다. UI 재현은 `npm ci --prefix ui-check`, `node scripts/build-core.mjs --ui`, `node ui-check/paste.mjs` 순서로 실행한다.
+Windows에서는 일반 `go build -o bin/ollacode.exe ./cmd/ollacode-agent-preview`도 입력 버퍼를 독립적으로 소유하는 VT 입력 경로를 사용한다. 임시 모듈 사본이나 별도 패치가 필요 없다. UI 재현은 `npm ci --prefix ui-check`, `go build -o ui-check/preview.exe ./cmd/ollacode-ui-preview`, `node ui-check/paste.mjs`, `node ui-check/paste.mjs --cli` 순서로 실행한다.
+
+`go run ./scripts pack`은 Go만 사용해 압축 파일과 체크섬을 만든다. `go run ./scripts release`는 추가로 현재 플랫폼에서 npm 설치를 검증한다. `go run ./test/diff`는 기존 JS 동작과 비교하며 Node와 npm ci로 준비한 의존성이 필요하다.
 
 ### 격리 설치
 

@@ -595,13 +595,15 @@ func TestWorkerReportsBrokenCancellation(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
 			log, pid := filepath.Join(home, "log"), filepath.Join(home, "pid")
-			vars := map[string]string{"FAKE_LOG": log, "FAKE_PID": pid, "FAKE_WAIT": "5000"}
+			vars := map[string]string{"FAKE_LOG": log, "FAKE_PID": pid}
 			if c.call[0] == "live" {
 				vars["FAKE_LIVE"] = string(script)
 			}
-			if c.want == locked { // like a lasting lock, a folder cannot be unlinked
-				vars["FAKE_WAIT"] = "1500"
-				must(t, os.Mkdir(log+".hang", 0o700))
+			switch c.want {
+			case locked: // by the call itself, once it hangs
+				vars["FAKE_LOCK"] = "1"
+			case silent: // leaves a slow machine time to start the call
+				vars["FAKE_WAIT"] = "10000"
 			}
 			c.call[1] = vars
 			out, stderr, err := work(t, home, c.call)
@@ -610,7 +612,9 @@ func TestWorkerReportsBrokenCancellation(t *testing.T) {
 				t.Errorf("%v %s\n%s", err, out, stderr)
 			}
 			id, err := os.ReadFile(pid)
-			must(t, err)
+			if err != nil {
+				t.Fatalf("the call was not started: %v\n%s", err, stderr)
+			}
 			var n int
 			_, err = fmt.Sscan(string(id), &n)
 			must(t, err)

@@ -227,7 +227,11 @@ func TestStoppedSprintsMatch(t *testing.T) {
 		}
 		got = append(got, row{text(err), calls, stages})
 	}
-	for i, w := range js(t, row{"run", jsRoot, cases})[0].Items() {
+	want := js(t, row{"run", jsRoot, cases})[0].Items()
+	if len(want) != len(cases) {
+		t.Fatalf("JS answered %d of %d cases", len(want), len(cases))
+	}
+	for i, w := range want {
 		w := w.Items() // report, error, calls, stages
 		same(t, strconv.Itoa(i), got[i], row{w[1], len(w[2].Items()), w[3]})
 		same(t, "files "+strconv.Itoa(i), tree(t, filepath.Join(goRoot, strconv.Itoa(i))), tree(t, filepath.Join(jsRoot, strconv.Itoa(i))))

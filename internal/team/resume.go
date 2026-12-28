@@ -181,6 +181,11 @@ func (r *Run) restore(ctx context.Context, dir *os.Root, previous *Run) error {
 		r.patches[name] = staged
 	}
 	r.mail.seen = maps.Clone(s.Receipts)
+	// Older snapshots mixed poll errors into messages. Delivered lines
+	// always start with a sender, even when their body quotes an error.
+	s.Messages = slices.DeleteFunc(s.Messages, func(line string) bool {
+		return strings.HasPrefix(line, mailErrorPrefix)
+	})
 	r.mail.history = slices.Clone(s.Messages)
 	switch s.Status {
 	case "작업 중", "중단":

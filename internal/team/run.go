@@ -50,6 +50,7 @@ type record struct {
 	Attempts      []*attempt          `json:"attempts"`
 	Reports       map[string]string   `json:"reports"`
 	Messages      []string            `json:"messages"`
+	MailError     string              `json:"mailError,omitempty"`
 	Current       string              `json:"current,omitempty"`
 	Remaining     []string            `json:"remaining,omitempty"`
 	History       []string            `json:"history"`
@@ -220,6 +221,7 @@ func Start(ctx context.Context, root string, plan Plan, opt Options) (*Run, erro
 }
 
 func (r *Run) execute(ctx context.Context, only string) error {
+	r.state.MailError = ""
 	if err := r.save("작업 중"); err != nil {
 		return err
 	}
@@ -231,7 +233,13 @@ func (r *Run) execute(ctx context.Context, only string) error {
 		_, err := r.mail.run(mailCtx, r.dir, filepath.Base(r.dir), func(s string) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			r.state.Messages = append(r.state.Messages, strings.TrimPrefix(s, "메시지 · "))
+			// A failed poll may have delivered to only some recipients. Persist
+			// those receipts too, but count only completed deliveries.
+			r.state.Messages = slices.Clone(r.mail.history)
+			r.state.MailError = ""
+			if strings.HasPrefix(s, mailErrorPrefix) {
+				r.state.MailError = mailText(s)
+			}
 			r.state.Receipts = maps.Clone(r.mail.seen)
 			saveErr = errors.Join(saveErr, r.save(""))
 		})
@@ -244,7 +252,11 @@ func (r *Run) execute(ctx context.Context, only string) error {
 		return r.work(ctx, name, i)
 	})
 	stop()
-	err = errors.Join(err, <-drained, ctx.Err())
+	mailErr := <-drained
+	if mailErr == nil {
+		r.state.MailError = ""
+	}
+	err = errors.Join(err, mailErr, ctx.Err())
 	r.state.Receipts = maps.Clone(r.mail.seen)
 	for _, job := range jobs {
 		if job.Err != nil {

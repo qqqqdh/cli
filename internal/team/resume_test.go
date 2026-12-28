@@ -3,13 +3,111 @@ package team
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qqqqdh/ollacode/internal/provider"
 )
+
+func TestTeamResumePartialBroadcastAtLimit(t *testing.T) {
+	root, plan, opt := setupTeam(t)
+	ctx := t.Context()
+	var rows, prior strings.Builder
+	for i := range 59 {
+		fmt.Fprintf(&rows, "@claude 메시지 오류 · note %d\n", i)
+		fmt.Fprintf(&prior, "codex → claude 메시지 오류 · note %d\n", i)
+	}
+	rows.WriteString("@all final\n@all over-limit\n")
+	const final = "codex → all final\n"
+	full := strings.Repeat("x", inboxLimit)
+	polled := make(chan string, 1)
+	opt.Progress = func(p Progress) {
+		if strings.HasPrefix(p.Message, "메시지 오류 · ") {
+			select {
+			case polled <- p.Message:
+			default:
+			}
+		}
+	}
+	var diagnostic string
+	opt.Launch = func(_ context.Context, name string, req provider.Request) (provider.Result, error) {
+		if req.Access == provider.Read {
+			return provider.Result{Text: "TEAM_APPROVED"}, nil
+		}
+		if name == "codex" && diagnostic == "" {
+			base := filepath.Join(req.Dir, ".ollacode-"+filepath.Base(filepath.Dir(req.Dir)))
+			if err := os.WriteFile(base+".inbox", []byte(full), 0600); err != nil {
+				return provider.Result{}, err
+			}
+			if err := os.WriteFile(base+".outbox", []byte(rows.String()), 0600); err != nil {
+				return provider.Result{}, err
+			}
+			select {
+			case diagnostic = <-polled:
+				return provider.Result{}, errors.New("interrupted")
+			case <-time.After(15 * time.Second):
+				return provider.Result{}, errors.New("no mailbox diagnostic")
+			}
+		}
+		return provider.Result{Text: "TEAM_OK"}, os.WriteFile(filepath.Join(req.Dir, name+".txt"), []byte("ok\n"), 0600)
+	}
+	first, err := Start(ctx, root, plan, opt)
+	if err == nil || first == nil || first.Status() != "중단" || !strings.Contains(diagnostic, "256KiB") {
+		t.Fatalf("expected interrupted delivery, diagnostic=%q err=%v", diagnostic, err)
+	}
+	id := filepath.Base(first.Dir())
+	inbox := ".ollacode-" + id + ".inbox"
+	check := func(name, want string) {
+		t.Helper()
+		got, err := os.ReadFile(filepath.Join(first.path(name), inbox))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: got %d bytes, want %d: %v", name, len(got), len(want), err)
+		}
+	}
+	check("claude", prior.String()+final)
+	check("codex", full)
+	if p, err := Snapshot(ctx, opt.Home, root, id); err != nil || p.Message != diagnostic {
+		t.Errorf("stopped snapshot: message=%q err=%v", p.Message, err)
+	}
+	if len(first.state.Messages) != 59 || len(first.state.Receipts) != 119 {
+		t.Errorf("stopped: messages=%d receipts=%d", len(first.state.Messages), len(first.state.Receipts))
+	}
+
+	// Older runs persisted each failed poll alongside successful deliveries.
+	first.state.MailError = ""
+	for range 4 {
+		first.state.Messages = append(first.state.Messages, diagnostic)
+	}
+	if err := first.save(""); err != nil {
+		t.Fatal(err)
+	}
+	put(t, first.path("codex"), inbox, "")
+	r, release, err := Open(ctx, root, id, opt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if len(r.mail.history) != 59 || len(r.mail.seen) != 119 {
+		t.Errorf("restored: messages=%d receipts=%d", len(r.mail.history), len(r.mail.seen))
+	}
+	if err := r.Resume(ctx); err != nil || r.Status() != "적용 대기" {
+		t.Fatal(r.Status(), err)
+	}
+	check("claude", prior.String()+final)
+	check("codex", final)
+	check("antigravity", final)
+	if p, err := Snapshot(ctx, opt.Home, root, id); err != nil || p.Message != strings.TrimSpace(final) {
+		t.Errorf("resumed snapshot: message=%q err=%v", p.Message, err)
+	}
+	if len(r.state.Messages) != 60 || len(r.state.Receipts) != 122 || strings.Join(r.state.Messages, "\n")+"\n" != prior.String()+final {
+		t.Errorf("resumed: messages=%d receipts=%d", len(r.state.Messages), len(r.state.Receipts))
+	}
+	unchanged(t, root)
+}
 
 func TestTeamResumeFinalConflict(t *testing.T) {
 	root, plan, opt := setupTeam(t)

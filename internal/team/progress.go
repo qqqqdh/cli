@@ -20,7 +20,9 @@ type WorkerProgress struct {
 
 func (s *record) progress(id string) Progress {
 	p := Progress{ID: id, Status: mailText(s.Status)}
-	if n := len(s.Messages); n > 0 {
+	if s.MailError != "" {
+		p.Message = mailText(s.MailError)
+	} else if n := len(s.Messages); n > 0 {
 		p.Message = mailText(s.Messages[n-1])
 	}
 	for _, name := range workers {

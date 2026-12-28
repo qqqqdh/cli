@@ -112,6 +112,8 @@ func publish(dir *os.Root, name string, data []byte) error {
 // Inboxes accumulate up to 60 messages of 1400 UTF-16 units plus headers.
 const inboxLimit = 256 << 10
 
+const mailErrorPrefix = "메시지 오류 · "
+
 func readMail(dir *os.Root, name string) ([]byte, error) {
 	// Invalid inputs can be skipped, but treating an unsafe inbox as empty
 	// would replace its entire history on the next delivery.
@@ -185,7 +187,7 @@ func (m *mailbox) run(ctx context.Context, dir, id string, report func(string)) 
 			return m.history, err
 		case <-tick.C:
 			if err := m.sync(); err != nil {
-				report("메시지 오류 · " + err.Error())
+				report(mailErrorPrefix + err.Error())
 			}
 		}
 	}

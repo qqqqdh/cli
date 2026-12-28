@@ -14,6 +14,11 @@ import (
 )
 
 func TestTeamResumePartialBroadcastAtLimit(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { resumePartialBroadcast(t, false) })
+	t.Run("laterPost", func(t *testing.T) { resumePartialBroadcast(t, true) })
+}
+
+func resumePartialBroadcast(t *testing.T, laterPost bool) {
 	root, plan, opt := setupTeam(t)
 	ctx := t.Context()
 	var rows, prior strings.Builder
@@ -21,7 +26,10 @@ func TestTeamResumePartialBroadcastAtLimit(t *testing.T) {
 		fmt.Fprintf(&rows, "@claude 메시지 오류 · note %d\n", i)
 		fmt.Fprintf(&prior, "codex → claude 메시지 오류 · note %d\n", i)
 	}
-	rows.WriteString("@all final\n@all over-limit\n")
+	rows.WriteString("@all final\n")
+	if !laterPost {
+		rows.WriteString("@all over-limit\n")
+	}
 	const final = "codex → all final\n"
 	full := strings.Repeat("x", inboxLimit)
 	polled := make(chan string, 1)
@@ -48,6 +56,12 @@ func TestTeamResumePartialBroadcastAtLimit(t *testing.T) {
 			}
 			select {
 			case diagnostic = <-polled:
+				if laterPost {
+					id := filepath.Base(filepath.Dir(req.Dir))
+					if _, err := Post(opt.Home, root, id, "antigravity", "later"); err != nil {
+						t.Errorf("post: %v", err)
+					}
+				}
 				return provider.Result{}, errors.New("interrupted")
 			case <-time.After(15 * time.Second):
 				return provider.Result{}, errors.New("no mailbox diagnostic")
@@ -78,12 +92,14 @@ func TestTeamResumePartialBroadcastAtLimit(t *testing.T) {
 	}
 
 	// Older runs persisted each failed poll alongside successful deliveries.
-	first.state.MailError = ""
-	for range 4 {
-		first.state.Messages = append(first.state.Messages, diagnostic)
-	}
-	if err := first.save(""); err != nil {
-		t.Fatal(err)
+	if !laterPost {
+		first.state.MailError = ""
+		for range 4 {
+			first.state.Messages = append(first.state.Messages, diagnostic)
+		}
+		if err := first.save(""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	put(t, first.path("codex"), inbox, "")
 	r, release, err := Open(ctx, root, id, opt, nil)

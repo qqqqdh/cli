@@ -196,6 +196,31 @@ func TestInboxFinalDrainPreservesUnsafeDestination(t *testing.T) {
 	}
 }
 
+func TestPartialBroadcastReservesOneSlotPerKey(t *testing.T) {
+	_, dir := room(t)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	m := mailbox{root: root, prefix: prefix, report: func(string) {}, history: make([]string, 58),
+		seen: map[string]bool{"partial\x00claude": true, "partial\x00codex": true}}
+	for _, key := range []string{"allowed", "over-limit", "partial", "over-limit"} {
+		to := "antigravity"
+		if key == "partial" {
+			to = "all"
+		}
+		if err := m.deliver(key, "user", to, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := root.ReadFile(filepath.Join("antigravity", prefix+".inbox"))
+	if err != nil || string(got) != "user → antigravity allowed\nuser → all partial\n" ||
+		len(m.history) != 60 || m.seen["over-limit"] {
+		t.Fatalf("got %q, messages=%d: %v", got, len(m.history), err)
+	}
+}
+
 func TestMailLimitsAndRetry(t *testing.T) {
 	home, dir := room(t)
 	for _, bad := range [][3]string{{"../", "all", "msg"}, {testID, "../", "msg"}, {testID, "all", " "}} {

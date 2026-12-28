@@ -111,6 +111,7 @@ func publish(dir *os.Root, name string, data []byte) error {
 
 // Inboxes accumulate up to 60 messages of 1400 UTF-16 units plus headers.
 const inboxLimit = 256 << 10
+const messageLimit = 60
 
 const mailErrorPrefix = "메시지 오류 · "
 
@@ -197,6 +198,7 @@ type mailbox struct {
 	root    *os.Root
 	prefix  string
 	seen    map[string]bool
+	pending map[string]bool
 	history []string
 	report  func(string)
 }
@@ -251,7 +253,20 @@ func (m *mailbox) sync() error {
 }
 
 func (m *mailbox) deliver(key, from, to, body string) error {
-	if m.seen[key] || !recipient(to) || body == "" || len(m.history) >= 60 {
+	if m.seen[key] || !recipient(to) || body == "" || len(m.history) >= messageLimit {
+		return nil
+	}
+	// A partial broadcast owns one slot, even when a new Post is polled
+	// first. Rebuild reservations from persisted per-recipient receipts.
+	if m.pending == nil {
+		m.pending = make(map[string]bool)
+		for receipt, sent := range m.seen {
+			if id, _, ok := strings.Cut(receipt, "\x00"); ok && sent && !m.seen[id] {
+				m.pending[id] = true
+			}
+		}
+	}
+	if !m.pending[key] && len(m.history)+len(m.pending) >= messageLimit {
 		return nil
 	}
 	line := from + " → " + to + " " + mailText(body)
@@ -278,7 +293,9 @@ func (m *mailbox) deliver(key, from, to, body string) error {
 			return err
 		}
 		m.seen[receipt] = true
+		m.pending[key] = true
 	}
+	delete(m.pending, key)
 	m.seen[key] = true
 	m.history = append(m.history, line)
 	m.report("메시지 · " + line)

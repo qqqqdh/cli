@@ -42,6 +42,10 @@ func (t tree) box(name string) (string, []string, error) {
 		}
 	}
 	env := []string{"HOME=" + home, "USERPROFILE=" + home, "NO_COLOR=1"}
+	if runtime.GOOS == "windows" {
+		// Keep PowerShell's asynchronous module index outside the project under test.
+		env = append(env, "LOCALAPPDATA="+home, "APPDATA="+home, "PSModuleAnalysisCachePath="+filepath.Join(home, "ModuleAnalysisCache"))
+	}
 	for _, key := range []string{"PATH", "PATHEXT", "SystemRoot", "ComSpec", "TEMP", "TMP", "LANG"} {
 		if s := os.Getenv(key); s != "" {
 			env = append(env, key+"="+s)

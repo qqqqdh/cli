@@ -98,7 +98,11 @@ func TestWindevCommand(t *testing.T) {
 	}
 	before := sum()
 	report := nativeRun(t, m, "/windev")
-	for _, s := range []string{"읽기 전용", "스크립트 6개 검사 · 주의 4개", "a.ps1", "PowerShell 5.1", "수정하지 않았습니다"} {
+	total, subset, batch := "스크립트 6개 검사 · 주의 4개", "스크립트 2개 검사 · 주의 2개", "주의 d.bat"
+	if _, _, cp := windevCodePages(); cp == 65001 {
+		total, subset, batch = "스크립트 6개 검사 · 주의 3개", "스크립트 2개 검사 · 주의 1개", "참고 d.bat"
+	}
+	for _, s := range []string{"읽기 전용", total, "a.ps1", "PowerShell 5.1", "수정하지 않았습니다"} {
 		if !strings.Contains(report, s) {
 			t.Fatalf("missing %q\n%s", s, report)
 		}
@@ -106,7 +110,7 @@ func TestWindevCommand(t *testing.T) {
 	if strings.Contains(report, "node_modules") || strings.Contains(report, "b.ps1") || sum() != before {
 		t.Fatal("unexpected scan or change\n" + report)
 	}
-	if sub := nativeRun(t, m, "/windev diagnose sub"); !strings.Contains(sub, "스크립트 2개 검사 · 주의 2개") {
+	if sub := nativeRun(t, m, "/windev diagnose sub"); !strings.Contains(sub, subset) || !strings.Contains(sub, batch) {
 		t.Fatal(sub)
 	}
 	if _, err := m.dispatch("/windev missing-dir"); err == nil {

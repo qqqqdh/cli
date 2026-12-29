@@ -151,7 +151,7 @@ func (m *chat) privateStrict(s *privateState) error {
 		start := x.client.Start
 		x.client.Start = func(c provider.Command) (provider.Process, error) {
 			if s.strict.Load() {
-				s.record("외부 CLI 실행", filepath.Base(c.Path))
+				s.record("외부 CLI 실행", filepath.Base(strings.ReplaceAll(c.Path, `\`, "/")))
 				return nil, errPrivate
 			}
 			return start(c)

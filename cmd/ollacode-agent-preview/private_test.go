@@ -79,7 +79,7 @@ func TestPrivateStrict(t *testing.T) {
 			t.Fatalf("missing %q\n%s", s, report)
 		}
 	}
-	if strings.Contains(report, "secret-42") || strings.Contains(report, "비밀") {
+	if strings.Contains(report, "secret-42") || strings.Contains(report, "비밀") || strings.Contains(report, "Tools") {
 		t.Fatal("request content recorded\n" + report)
 	}
 

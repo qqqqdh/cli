@@ -1,5 +1,21 @@
 # Go 독립판 시험 설치
 
+### 개발 검사
+
+저장소 루트에서 `npm ci --ignore-scripts`와 `npm run build:core`를 마친 뒤 실행한다.
+
+| 명령 | 검사 범위 |
+| --- | --- |
+| `npm run test:qa` | Go 실행기가 임시 홈과 프로젝트를 만들고 11개 사례를 판정한다. `npm run test:qa -- QA-09`로 하나만 실행할 수 있다. 결과는 `qa-repro/results.json`에 저장한다. |
+| `go run ./scripts chat-test .` | 기존 JS 터미널 이벤트를 수집하고 화면과 암호화 이력을 Go로 검사한다. `--inline`, `--escape`를 지원한다. |
+| `go run ./scripts nav17` | Go 파일 2,501개에서 정확한 심벌을 찾고 TypeScript 정의와 참조를 검사한다. 선택 의존성인 언어 서버가 필요하다. |
+| `go run ./scripts compare` | 인증된 외부 CLI 세 종류와 Ollacode 대화 경로로 같은 문제를 풀어 응답을 비교한다. |
+| `go run ./scripts claude-evaluation` | 합성 화면과 시험 요약을 마스킹한 후 Claude에 전송한다. 기존 보고서는 덮어쓰지 않는다. |
+| `go run ./scripts field SOURCE ROOT` | 외부 모델이 새 복제본에 변경을 적용한다. 전송과 적용을 허용한 합성 x/net 또는 x/tools 시험 저장소만 사용한다. |
+| `go run ./scripts check-field ROOT` | 위 복제본의 세 패키지에 경계 검사를 추가하고 실행한다. |
+
+기준판 API와 터미널 이벤트를 호출하는 어댑터, JS 회귀 시험 및 Node 컨테이너 안에서 실행하는 격리 시험 파일은 Node.js가 필요하다.
+
 ### npm 명령과 Go 실행 파일
 
 소스에서 `go run ./scripts`를 실행한 뒤 `npm start -- --help`로 확인한다. 로컬 빌드 경로는 모든 운영체제에서 `bin/ollacode.exe`로 통일한다. `npm run release:check`는 `dist/{win32,darwin,linux}-{x64,arm64}/`에 각각 설치 파일을 만든다. 환경과 일치하는 폴더의 tgz를 선택한다. 설치된 `ollacode`는 Go 바이너리로 바로 연결되며 실행 중 Node.js가 필요 없다. 다른 플랫폼의 패키지는 npm이 설치 전에 거부한다.

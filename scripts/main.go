@@ -82,7 +82,10 @@ func run(args []string) error {
 		if err = entry(bin); err != nil {
 			return err
 		}
-		c := exec.Command("go", "test", "./...")
+		fallthrough
+	case "test-go":
+		// Avoid replaying thousands of Windows PATH lookups in Go's test result cache.
+		c := exec.Command("go", "test", "-count=1", "-p=2", "./...")
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		return c.Run()
 	case "legacy":
@@ -90,7 +93,7 @@ func run(args []string) error {
 	case "check":
 		return check()
 	default:
-		return errors.New("go run ./scripts [build|--all|--ui|pack|release|test|legacy|check]")
+		return errors.New("go run ./scripts [build|--all|--ui|pack|release|test|test-go|legacy|check]")
 	}
 }
 

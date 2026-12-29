@@ -171,6 +171,25 @@ func (w window) input(ctx context.Context, r Request) (Result, error) {
 	active, _, _ := foreground.Call()
 	activation := uintptr(1)
 	if active != h {
+		// A minimized target cannot receive client clicks until restored.
+		if minimized, _, _ := user.NewProc("IsIconic").Call(h); minimized != 0 {
+			user.NewProc("ShowWindowAsync").Call(h, 9)
+			for end := time.Now().Add(time.Second); ; {
+				if err := check(ctx); err != nil {
+					return Result{}, err
+				}
+				if m, _, _ := user.NewProc("IsIconic").Call(h); m == 0 {
+					break
+				}
+				if time.Now().After(end) {
+					return Result{}, stale
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if err := w.verify(ctx); err != nil {
+				return Result{}, err
+			}
+		}
 		activation, _, _ = user.NewProc("SetForegroundWindow").Call(h)
 	}
 	stable, changes, peak := 0, 0, 0

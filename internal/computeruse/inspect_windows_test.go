@@ -14,3 +14,12 @@ func TestDesktopInspectTimeoutUnlock(t *testing.T) {
 		t.Fatalf("inspect err=%v busy=%d", err, len(busy))
 	}
 }
+
+func TestDesktopActionRoles(t *testing.T) {
+	for role := range roles {
+		want := role == 50000 || role == 50011 || role == 50005 || role == 50004 || role == 50030
+		if actionRole(role) != want {
+			t.Fatal(role)
+		}
+	}
+}

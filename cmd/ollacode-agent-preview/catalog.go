@@ -116,6 +116,9 @@ func lookup(name string) *command {
 	if name == desktopCommand.name {
 		return &desktopCommand
 	}
+	if name == windevCommand.name {
+		return &windevCommand
+	}
 	if name == sessions.name {
 		return &sessions
 	}
@@ -140,6 +143,9 @@ func matches(q string) []command {
 	q = strings.ToLower(q)
 	if len(q) >= 4 && strings.HasPrefix(desktopCommand.name, q) {
 		out = append(out, desktopCommand)
+	}
+	if len(q) >= 3 && strings.HasPrefix(windevCommand.name, q) {
+		out = append(out, windevCommand)
 	}
 	for _, c := range builtins {
 		if strings.HasPrefix(c.name, q) {

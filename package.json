@@ -15,7 +15,7 @@
     "check": "go run ./scripts check",
     "test:qa": "node qa-repro/run-all.mjs",
     "test:restart": "go test -count=1 ./internal/service -run TestServiceCrash",
-    "test:go": "go vet ./... && go test ./...",
+    "test:go": "go vet ./... && go run ./scripts test-go",
     "test:diff": "go run ./test/diff"
   },
   "keywords": [],

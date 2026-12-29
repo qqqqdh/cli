@@ -150,7 +150,7 @@ func install(pkg metadata) error {
 	if b, e := shim.CombinedOutput(); e != nil || strings.TrimSpace(string(b)) != pkg.Version {
 		return fmt.Errorf("npm bin version: %s %v", b, e)
 	}
-	for _, test := range [][2]string{{"--version", pkg.Version}, {"--help", "team start"}, {"--help", "sandbox"}, {"update status", "자동 업데이트"}, {"update github", "GitHub"}, {"update off", "꺼짐"}, {"project-check", ""}, {"collab", "duo-mcp"}, {"queue list", "작업 없음"}, {"trust", "무시"}, {"skills", "총"}, {"usage", "기록"}} {
+	for _, test := range [][2]string{{"--version", pkg.Version}, {"--help", "team start"}, {"--help", "sandbox"}, {"update status", "자동 업데이트"}, {"update github", "GitHub"}, {"update off", "꺼짐"}, {"project-check", ""}, {"collab", "duo-mcp"}, {"queue list", "작업 없음"}, {"trust", "무시"}, {"skills", "총"}, {"skills handoff", "handoff [builtin]"}, {"skills impact", "impact [builtin]"}, {"skills prove", "prove [builtin]"}, {"usage", "기록"}} {
 		cmd := exec.CommandContext(ctx, cli, strings.Fields(test[0])...)
 		cmd.Dir = tmp
 		cmd.Env = append(os.Environ(), "HOME="+tmp, "USERPROFILE="+tmp)

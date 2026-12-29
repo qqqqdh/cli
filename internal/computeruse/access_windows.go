@@ -15,7 +15,7 @@ import (
 
 // Vtable slots from UIAutomationClient.h. All COM objects are used and
 // released on the same locked MTA thread.
-type object struct{ table *[64]uintptr }
+type object struct{ table *[84]uintptr }
 
 var ole = windows.NewLazySystemDLL("ole32.dll")
 var automation = windows.NewLazySystemDLL("oleaut32.dll")
@@ -134,20 +134,42 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 	if scoped && scope != nil {
 		return Result{}, invalid
 	}
+	// Fetch the properties used by the walker in one provider call per node.
+	// Keep the traversal bounds and re-read live state before writing.
+	var cache *object
+	if !api.call(20, uintptr(unsafe.Pointer(&cache))) || cache == nil {
+		return Result{}, stale
+	}
+	defer cache.release()
+	for _, property := range []uintptr{30003, 30005, 30010, 30019, 30022} {
+		if !cache.call(3, property) {
+			return Result{}, stale
+		}
+	}
+	walk := func(slot int, from *object) *object {
+		var next *object
+		if !walker.call(slot, uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(cache)), uintptr(unsafe.Pointer(&next))) {
+			partial = true
+			return nil
+		}
+		return next
+	}
 	var visit func(*object, int, bool) error
 	visit = func(parent *object, depth int, inside bool) error {
 		if depth > 48 || count >= limit {
 			partial = true
 			return nil
 		}
-		for node := walker.get(4, uintptr(unsafe.Pointer(parent))); node != nil; {
+		for node := walk(10, parent); node != nil; {
 			count++
 			if err := check(ctx); err != nil {
 				node.release()
 				return err
 			}
-			if node.number(35) == 0 {
-				if trackTab && node.number(21) == 50019 {
+			if node.number(67) == 0 {
+				role := node.number(53)
+				name := node.label(55)
+				if trackTab && role == 50019 {
 					// UIA SelectionItemPattern.CurrentIsSelected, independent of the title.
 					item := node.get(16, 10010)
 					if item == nil {
@@ -171,8 +193,8 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 						}
 					}
 				}
-				if inside && node.number(38) == 0 && (label == "" || strings.EqualFold(node.label(23), label)) {
-					c := node.describe(w)
+				if inside && node.number(70) == 0 && (label == "" || strings.EqualFold(name, label)) {
+					c := node.describeFields(w, role, name, node.number(60) == 1)
 					if scoped {
 						c.Label = region + " :: " + c.Label
 					}
@@ -188,7 +210,7 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 						chosen = node
 					}
 				}
-				nextInside := inside || (scoped && strings.EqualFold(node.label(23), region))
+				nextInside := inside || (scoped && strings.EqualFold(name, region))
 				descend := true
 				if scope != nil {
 					nextInside, descend = scope(node, depth, inside)
@@ -205,7 +227,7 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 				node.release()
 				break
 			}
-			next := walker.get(6, uintptr(unsafe.Pointer(node)))
+			next := walk(12, node)
 			node.release()
 			node = next
 		}
@@ -390,10 +412,19 @@ func (o *object) buttonPattern() *object {
 	}
 	return nil
 }
+func actionRole(role int32) bool {
+	switch role {
+	case 50000, 50011, 50005, 50004, 50030:
+		return true
+	}
+	return false
+}
 func (o *object) describe(w window) control {
-	role := o.number(21)
-	c := control{Role: roles[role], Label: o.label(23)}
-	if o.number(28) != 1 {
+	return o.describeFields(w, o.number(21), o.label(23), o.number(28) == 1)
+}
+func (o *object) describeFields(w window, role int32, name string, enabled bool) control {
+	c := control{Role: roles[role], Label: name}
+	if !enabled || !actionRole(role) {
 		return c
 	}
 	if p := o.buttonPattern(); p != nil {

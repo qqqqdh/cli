@@ -11,6 +11,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--replay" {
+		if err := replay(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if slices.Contains(os.Args, "--help") {
 		fmt.Print(os.Getenv("FAKE_HELP"))
 		return

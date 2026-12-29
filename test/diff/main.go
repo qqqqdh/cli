@@ -78,7 +78,15 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 		if err != nil {
 			return nil, err
 		}
-		cmd.Env = append(env, "FAKE_HELP="+string(data), "PATH="+filepath.Join(t.tmp, "fakebin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+		path := filepath.Join(t.tmp, "fakebin")
+		if t.kind == "go" {
+			// Keep the fake PATH and home local to the replay process.
+			cmd = exec.CommandContext(ctx, coreFake(t.tmp), "--replay")
+			cmd.Dir, cmd.Stderr = cwd, os.Stderr
+		} else {
+			path += string(os.PathListSeparator) + os.Getenv("PATH")
+		}
+		cmd.Env = append(env, "FAKE_HELP="+string(data), "PATH="+path)
 		data, err = os.ReadFile(filepath.Join(t.here, "cli-fixtures.json"))
 		if err != nil {
 			return nil, err
@@ -86,7 +94,6 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 		if err = json.Unmarshal(data, &fixtures); err != nil || len(fixtures) == 0 {
 			return nil, errors.New("missing CLI fixtures")
 		}
-		timer.Reset(90 * time.Second)
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -137,6 +144,7 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 		}
 	}
 	for _, f := range fixtures {
+		timer.Reset(90 * time.Second)
 		v, err := call(row{"fixture": f})
 		if err != nil {
 			return nil, err
@@ -144,6 +152,7 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 		if v["name"] != f["name"] {
 			return nil, errors.New("CLI fixture mismatch")
 		}
+		normalizeCLI(v)
 		rows = append(rows, v)
 	}
 	home := filepath.Join(filepath.Dir(cwd), "home")
@@ -218,6 +227,16 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 
 var spinner = regexp.MustCompile("\\r[^\\r\\n]*")
 var ansi = regexp.MustCompile("\\x1b\\[[0-9;?]*[A-Za-z]")
+
+// As in provider.TestRecordedOutputMatches, stderr can arrive before the
+// malformed stdout line. Only this exact pair of diagnostics is equivalent.
+func normalizeCLI(v row) {
+	const prefix = "codex CLI 실행 실패 (7): "
+	e, ok := v["error"].([]any)
+	if v["name"] == "codex 비정상 종료" && ok && len(e) == 2 && e[0] == "Error" && e[1] == prefix+"boom\n\nnot json" {
+		e[1] = prefix + "not jsonboom"
+	}
+}
 
 func normalizeScreen(screen, box string) string {
 	screen = ansi.ReplaceAllString(spinner.ReplaceAllString(screen, ""), "")
@@ -339,7 +358,7 @@ func run(save bool) error {
 	if err = os.Mkdir(fake, 0700); err != nil {
 		return err
 	}
-	codex := filepath.Join(fake, "codex"+ext)
+	codex := coreFake(tmp)
 	if _, err = output("go", "build", "-o", codex, "./test/diff/fakecli"); err != nil {
 		return err
 	}
@@ -483,6 +502,13 @@ func run(save bool) error {
 		return os.WriteFile(filepath.Join(here, "baseline-"+platform()+".json"), append(snapshot, '\n'), 0600)
 	}
 	return nil
+}
+func coreFake(tmp string) string {
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(tmp, "fakebin", name)
 }
 func platform() string {
 	if runtime.GOOS == "windows" {

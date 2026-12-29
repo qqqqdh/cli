@@ -30,6 +30,8 @@ Windows에서는 일반 `go build -o bin/ollacode.exe ./cmd/ollacode-agent-previ
 
 `go run ./scripts pack`은 Go만 사용해 압축 파일과 체크섬을 만든다. `go run ./scripts release`는 추가로 현재 플랫폼에서 npm 설치를 검증한다. `go run ./test/diff`는 기존 JS 동작과 비교하며 Node와 npm ci로 준비한 의존성이 필요하다.
 
+차등 검사의 시나리오 준비, 승인 응답과 실행 제어는 Go가 담당한다. 외부 CLI 13개 사례는 설치된 모델을 호출하지 않고 같은 기록을 기준판 JS와 후보판 Go `provider.Client.Chat`에 재생한다. `test/diff/testdata/api.mjs`는 기존 JS API를 호출하는 연결부다.
+
 ### 격리 설치
 
 격리한 사용자 홈에서만 시험한다. 기존 npm 설치, PATH, 자동 시작 설정을 바꾸지 않는다. `update status`와 `update check --base-version`은 기존 업데이트 채널 조회용이다.

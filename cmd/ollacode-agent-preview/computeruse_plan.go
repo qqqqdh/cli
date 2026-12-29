@@ -290,8 +290,14 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 		}
 		if room, _, ok := strings.Cut(goal, "에서 "); !physical && ok && strings.TrimSpace(room) != "" {
 			room = strings.TrimSpace(strings.TrimSuffix(room, " 창"))
+			if err = computeruse.BackgroundPhase(ctx, "조회"); err != nil {
+				return "", err
+			}
 			binding, err = m.discoverDesktop(ctx, room)
 			if err != nil {
+				return "", err
+			}
+			if err = computeruse.BackgroundPhase(ctx, "계획"); err != nil {
 				return "", err
 			}
 			key = desktopKey(m.ext.source, goal, binding)
@@ -326,6 +332,22 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 	if !physical && !local {
 		if err := verifyDesktopIntent(goal, plan); err != nil {
 			return "", err
+		}
+	}
+	if binding != nil {
+		if err = computeruse.BackgroundPhase(ctx, "계획 검토"); err != nil {
+			return "", err
+		}
+		if warning := mappingWarning(goal, binding.choices, plan); warning != "" {
+			if !m.confirmTurn(t, "computeruse · 입력 대상 확인", warning) {
+				return "", context.Canceled
+			}
+			if err = ctx.Err(); err != nil {
+				return "", err
+			}
+			if err = m.desktopPolicy(true); err != nil {
+				return "", err
+			}
 		}
 	}
 	n, err := executeDesktopPlan(ctx, a, plan, physical)
@@ -409,6 +431,9 @@ func executeDesktopPlan(ctx context.Context, a *agent.Agent, plan desktopPlan, p
 		}
 		v, err := jscompat.From(args)
 		if err != nil {
+			return "", err
+		}
+		if err := computeruse.BackgroundPhase(ctx, fmt.Sprintf("%d. %s", batch.step+1, name)); err != nil {
 			return "", err
 		}
 		result := a.Execute(ctx, "computeruse_"+name, v)

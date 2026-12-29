@@ -3,6 +3,7 @@ package computeruse
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +19,12 @@ func TestBackgroundGuard(t *testing.T) {
 	}
 	if s.check(202) != nil || s.check(0) != nil {
 		t.Fatal("unrelated change")
+	}
+	BackgroundPhase(ctx, "1. inspect")
+	BackgroundPhase(ctx, "1. invoke")
+	first := s.check(101)
+	if first == nil || !strings.Contains(first.Error(), "직전 1. inspect · 현재 1. invoke") || BackgroundPhase(ctx, "2. windows") != first || s.check(101) != first {
+		t.Fatal(first)
 	}
 	if !errors.Is(s.check(101), errActive) || !errors.Is(s.check(202), errActive) || !errors.Is(BindBackground(ctx, "refresh"), errActive) {
 		t.Fatal("lost transient activation")

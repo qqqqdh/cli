@@ -194,6 +194,33 @@ func verifyBoundIntent(goal string, b *desktopBinding, p desktopPlan) error {
 	return nil
 }
 
+func mappingWarning(goal string, choices []desktopChoice, plan desktopPlan) string {
+	var fields []string
+	for _, c := range choices {
+		if c.Action == "set" {
+			fields = append(fields, fmt.Sprintf("%q", c.Label))
+		}
+	}
+	if len(fields) < 2 {
+		return ""
+	}
+	body := desktopBody(goal)
+	var warnings strings.Builder
+	for i, step := range plan.Actions {
+		if step["action"] != "set" {
+			continue
+		}
+		label := step["control"].(string)
+		if labelPosition(body, displayChoice(label)) < 0 {
+			fmt.Fprintf(&warnings, "%d. %q ← %q · 요청에 이 입력란 이름이 없습니다.\n", i+1, label, step["text"])
+		}
+	}
+	if warnings.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf("요청 %q\n%s입력 후보 %s\n위 입력 대상이 맞습니까?", body, warnings.String(), strings.Join(fields, ", "))
+}
+
 func desktopSummary(actions []map[string]any) string {
 	var s strings.Builder
 	for i, a := range actions {

@@ -1,0 +1,419 @@
+{
+  "set0": [
+    {
+      "file": "a.txt",
+      "text": "a\nb\n"
+    }
+  ],
+  "set1": [
+    {
+      "file": "a.txt",
+      "text": "a\r\nb\r\n"
+    }
+  ],
+  "set2": [
+    {
+      "file": "a.txt",
+      "text": "a\r\nb\nc\rd\r\r\ne\r"
+    }
+  ],
+  "set3": [
+    {
+      "file": "a.txt",
+      "text": ""
+    }
+  ],
+  "set4": [
+    {
+      "file": "a.txt",
+      "text": "﻿bom"
+    }
+  ],
+  "set5": [
+    {
+      "file": "a.txt",
+      "text": "x y z\u0001<&>\"\\"
+    }
+  ],
+  "set6": [
+    {
+      "file": "a.txt",
+      "text": "안녕 👩‍👩‍👧 가각"
+    }
+  ],
+  "set7": [
+    {
+      "file": "a.txt",
+      "base64": "Yf9i"
+    }
+  ],
+  "set8": [
+    {
+      "file": "a.txt",
+      "base64": "7aCA"
+    }
+  ],
+  "set9": [
+    {
+      "file": "a.txt",
+      "text": "a\u0000b"
+    }
+  ],
+  "set10": [
+    {
+      "file": "a.txt",
+      "lines": 2500
+    }
+  ],
+  "set11": [
+    {
+      "file": "a.txt",
+      "lines": 300
+    }
+  ],
+  "set12": [
+    {
+      "file": "a.txt",
+      "lines": 600
+    }
+  ],
+  "set13": [
+    {
+      "file": "a.txt",
+      "lines": 10
+    }
+  ],
+  "set14": [
+    {
+      "file": "a.txt",
+      "text": "줄 1\n줄 2\n줄 3"
+    }
+  ],
+  "set15": [
+    {
+      "file": "a.txt",
+      "text": "x"
+    }
+  ],
+  "set16": [
+    {
+      "file": "a.txt",
+      "fill": "abcdefg\n",
+      "size": 4194304
+    }
+  ],
+  "set17": [
+    {
+      "file": "a.txt",
+      "fill": "a",
+      "size": 4194305
+    }
+  ],
+  "set18": [
+    {
+      "file": "d/a.txt",
+      "text": "x"
+    }
+  ],
+  "set19": [
+    {
+      "file": "a.txt",
+      "text": "x"
+    },
+    {
+      "file": "d/a.txt",
+      "text": "x"
+    }
+  ],
+  "set20": [
+    {
+      "file": "b.txt",
+      "text": "x"
+    },
+    {
+      "file": "a.txt",
+      "hard": "b.txt"
+    }
+  ],
+  "set21": [
+    {
+      "file": "d/a.txt",
+      "text": "x"
+    },
+    {
+      "file": "l",
+      "junction": "d"
+    }
+  ],
+  "set22": [
+    {
+      "file": ".x",
+      "text": "x"
+    }
+  ],
+  "set23": [
+    {
+      "file": "a.txt",
+      "text": "old\r\n"
+    }
+  ],
+  "set24": [
+    {
+      "file": "a.txt",
+      "text": "old"
+    }
+  ],
+  "set25": [
+    {
+      "file": "a.txt",
+      "text": "a\r\nb\r\nc"
+    }
+  ],
+  "set26": [
+    {
+      "file": "a.txt",
+      "text": "a\r\nb\na\r\nb\n"
+    }
+  ],
+  "set27": [
+    {
+      "file": "a.txt",
+      "text": "a a"
+    }
+  ],
+  "set28": [
+    {
+      "file": "d/a.js",
+      "text": "foo\nbar"
+    },
+    {
+      "file": "b.js",
+      "text": "Foo"
+    },
+    {
+      "file": ".env",
+      "text": "foo"
+    }
+  ],
+  "set29": [
+    {
+      "file": "a.txt",
+      "text": "a\nb\nc"
+    }
+  ],
+  "set30": [
+    {
+      "file": "a.txt",
+      "text": "a\r\nb\r\nc\r\n"
+    }
+  ],
+  "set31": [
+    {
+      "file": "a.txt",
+      "text": "a\r\nb\nc\r\n"
+    }
+  ],
+  "set32": [
+    {
+      "file": "a.txt",
+      "text": "a\nb\r\nc"
+    }
+  ],
+  "set33": [
+    {
+      "file": "a.txt",
+      "text": "a\rb\rc"
+    }
+  ],
+  "set34": [
+    {
+      "file": "a.txt",
+      "text": "abc"
+    }
+  ],
+  "set35": [
+    {
+      "file": "a.txt",
+      "text": "aXaXa\r\na"
+    }
+  ],
+  "set36": [
+    {
+      "file": "a.txt",
+      "text": "a"
+    }
+  ],
+  "set37": [
+    {
+      "file": "a.txt",
+      "text": "aaaa"
+    }
+  ],
+  "set38": [
+    {
+      "file": "a.txt",
+      "text": "﻿안녕 👩‍👩‍👧\n"
+    }
+  ],
+  "set39": [
+    {
+      "file": "a.txt",
+      "text": "줄 1\r\n줄 2\r\n줄 3\r\n줄 4\r\n줄 5\r\n줄 6\r\n줄 7\r\n줄 8\r\n줄 9\r\n줄 10\r\n줄 11\r\n줄 12\r\n줄 13\r\n줄 14\r\n줄 15\r\n줄 16\r\n줄 17\r\n줄 18\r\n줄 19\r\n줄 20\r\n줄 21\r\n줄 22\r\n줄 23\r\n줄 24\r\n줄 25\r\n줄 26\r\n줄 27\r\n줄 28\r\n줄 29\r\n줄 30"
+    }
+  ],
+  "set40": [
+    {
+      "file": "a.txt",
+      "text": "1\r\n"
+    }
+  ],
+  "set41": [
+    {
+      "file": "a.txt",
+      "text": "other"
+    }
+  ],
+  "set42": [
+    {
+      "file": "a.txt",
+      "text": "x"
+    },
+    {
+      "file": "a.txt",
+      "readonly": true
+    }
+  ],
+  "forest": [
+    {
+      "file": "a.js",
+      "text": "foo a.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "b.ts",
+      "text": "foo b.ts\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "B.JS",
+      "text": "foo B.JS\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": ".hidden.js",
+      "text": "foo .hidden.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "읽기.md",
+      "text": "foo 읽기.md\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "a b.txt",
+      "text": "foo a b.txt\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "[x].js",
+      "text": "foo [x].js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "d/a.js",
+      "text": "foo d/a.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "d/e/f/g.js",
+      "text": "foo d/e/f/g.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "d/e/h.ts",
+      "text": "foo d/e/h.ts\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "d/.git/c.js",
+      "text": "foo d/.git/c.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "node_modules/m/i.js",
+      "text": "foo node_modules/m/i.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "d/dist/x.js",
+      "text": "foo d/dist/x.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "build",
+      "text": "foo build\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/a.js",
+      "text": "foo src/a.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/b/a.test.js",
+      "text": "foo src/b/a.test.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/b/dist",
+      "text": "foo src/b/dist\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/😀.js",
+      "text": "foo src/😀.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/ab.js",
+      "text": "foo src/ab.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/abc.js",
+      "text": "foo src/abc.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/.env",
+      "text": "foo src/.env\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "src/credentials.js",
+      "text": "foo src/credentials.js\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "zz/index.html",
+      "text": "foo zz/index.html\r\nBar(1)\n끝 foo.bar"
+    },
+    {
+      "file": "d/a.txt",
+      "text": "x"
+    },
+    {
+      "file": "l",
+      "junction": "d"
+    }
+  ],
+  "set45": [
+    {
+      "file": "a.txt",
+      "text": "foo"
+    },
+    {
+      "file": "b.bin",
+      "text": "foo\u0000"
+    }
+  ],
+  "set46": [
+    {
+      "file": "a.txt",
+      "fill": "foo",
+      "size": 2100000
+    },
+    {
+      "file": "b.txt",
+      "text": "foo가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    }
+  ],
+  "set47": [
+    {
+      "file": "a.txt",
+      "text": "foo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\n"
+    },
+    {
+      "file": "b.txt",
+      "text": "foo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\nfoo\n"
+    }
+  ]
+}

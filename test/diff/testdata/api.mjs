@@ -1,15 +1,16 @@
-// Only the legacy JS objects and fixture callbacks live on this side of the pipe.
+// Only JS API calls and callbacks run here. Go owns the fixtures, decisions and filesystem.
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline';
-import {scenarios} from './scenarios.mjs';
+const lines=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+const send=value=>new Promise(resolve=>real(JSON.stringify(value)+'\n',resolve));
 
 const root=process.argv[2],cwd=path.join(process.cwd(),'case');
 const load=n=>import(pathToFileURL(path.join(root,'src',n+'.js')).href);
 process.stdout.columns=100;
 const real=process.stdout.write.bind(process.stdout);
 let agent;
-async function invoke({index,fixture,undo}){
+async function invoke({scenario:s,fixture,undo}){
   if(fixture){
     const {cliChat}=await load('providers');
     process.env.FAKE_CASE=JSON.stringify(fixture);
@@ -21,16 +22,17 @@ async function invoke({index,fixture,undo}){
     return r;
   }
   if(undo){agent.undo();agent=null;return {};}
-  const s=scenarios[index];
-  s.setup?.(cwd);
   const [{Agent},{DEFAULT_CONFIG},{SkillRegistry},{McpManager},{parseToolCall,toolInputError}]=await Promise.all(['agent','config','skills','mcp','toolCalls'].map(load));
-  const confirms=[],answers=[...(s.answers??[])];
+  const confirms=[];
   const config={...structuredClone(DEFAULT_CONFIG),provider:'ollama',permissionMode:s.mode??'ask',mcpServers:{},showStats:false,fast:!!s.fast,restricted:!!s.restricted};
   agent=new Agent({cwd,config,mcp:new McpManager(config),skills:new SkillRegistry({cwd,externalDirs:[]}),mcpServers:[],
-    ui:{async confirm(r){confirms.push([r.label,r.preview,r.detail]);s.during?.(cwd,confirms.length);return answers.shift()??{allow:false};}}});
+    ui:{async confirm(r){confirms.push([r.label,r.preview,r.detail]);await send({confirm:true});return JSON.parse((await lines.next()).value);}}});
   agent.capabilities=['completion','tools'];agent.undoStack.push([]);
   const {handlers}=agent.buildTools();
-  for(const t of s.extra??[])handlers.set(t.name,t);
+  if(s.extra){
+    handlers.set('mcp__s__t',{name:'mcp__s__t',kind:'mcp',server:'s',tool:{name:'t',description:'',inputSchema:{type:'object'},annotations:{readOnlyHint:true}}});
+    handlers.set('load_note',{name:'load_note',kind:'builtin',tool:{description:'',parameters:{type:'object',properties:{}},name:'load_note',run:async()=>'실행 load_note',readOnly:true}});
+  }
   let screen='';
   process.stdout.write=(b,...r)=>{screen+=b;r.find(f=>typeof f==='function')?.();return true;};
   const results=[];
@@ -41,12 +43,5 @@ async function invoke({index,fixture,undo}){
   }}finally{process.stdout.write=real;}
   return {name:s.name,results,confirms,screen};
 }
-if(root==='--list'){
-  real(JSON.stringify(scenarios.map(({name,config})=>({name,config}))));
-}else{
-  for await(const line of createInterface({input:process.stdin})){
-    const result=await invoke(JSON.parse(line));
-    await new Promise(resolve=>real(JSON.stringify(result)+'\n',resolve));
-  }
-  process.exit(0);
-}
+for await(const line of lines)await send(await invoke(JSON.parse(line)));
+process.exit(0);

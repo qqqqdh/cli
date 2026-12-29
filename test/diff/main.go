@@ -61,11 +61,6 @@ func output(name string, args ...string) ([]byte, error) {
 	return c.Output()
 }
 
-type scenario struct {
-	Name   string
-	Config *string
-}
-
 func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error) {
 	cwd, env, err := t.box(name)
 	if err != nil {
@@ -73,7 +68,7 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", filepath.Join(t.here, "reference.mjs"), t.dir)
+	cmd := exec.CommandContext(ctx, "node", filepath.Join(t.here, "testdata", "api.mjs"), t.dir)
 	cmd.Dir, cmd.Env, cmd.Stderr = cwd, env, os.Stderr
 	timer := time.AfterFunc(150*time.Second, cancel)
 	defer timer.Stop()
@@ -112,15 +107,34 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 	}()
 	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
 	var rows []row
+	dir := filepath.Join(cwd, "case")
 	call := func(req row) (row, error) {
 		if err := enc.Encode(req); err != nil {
 			return nil, err
 		}
-		var v row
-		if err := dec.Decode(&v); err != nil {
-			return nil, fmt.Errorf("%s %s: %w", t.kind, name, err)
+		for n := 0; ; n++ {
+			var v row
+			if err := dec.Decode(&v); err != nil {
+				return nil, fmt.Errorf("%s %s: %w", t.kind, name, err)
+			}
+			if v["confirm"] != true {
+				return v, nil
+			}
+			s, ok := req["scenario"].(scenario)
+			if !ok {
+				return nil, errors.New("unexpected approval")
+			}
+			if err := prepare(dir, s.change); err != nil {
+				return nil, err
+			}
+			answer := row{"allow": false}
+			if n < len(s.Answers) {
+				answer = s.Answers[n]
+			}
+			if err := enc.Encode(answer); err != nil {
+				return nil, err
+			}
 		}
-		return v, nil
 	}
 	for _, f := range fixtures {
 		v, err := call(row{"fixture": f})
@@ -132,7 +146,6 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 		}
 		rows = append(rows, v)
 	}
-	dir := filepath.Join(cwd, "case")
 	home := filepath.Join(filepath.Dir(cwd), "home")
 	cfg := filepath.Join(home, ".ollacode", "config.json")
 	for _, i := range indices {
@@ -154,7 +167,10 @@ func (t tree) worker(name string, indices []int, cases []scenario) ([]row, error
 				return nil, err
 			}
 		}
-		v, err := call(row{"index": i})
+		if err = prepare(dir, cases[i].setup); err != nil {
+			return nil, fmt.Errorf("%s: %w", cases[i].Name, err)
+		}
+		v, err := call(row{"scenario": cases[i]})
 		if err != nil {
 			return nil, err
 		}
@@ -290,12 +306,8 @@ func run(save bool) error {
 		return err
 	}
 	here := filepath.Join(root, "test", "diff")
-	data, err := output("node", filepath.Join(here, "reference.mjs"), "--list")
+	cases, err := scenarios(here, runtime.GOOS)
 	if err != nil {
-		return err
-	}
-	var cases []scenario
-	if err = json.Unmarshal(data, &cases); err != nil {
 		return err
 	}
 	names := make([]string, len(cases))

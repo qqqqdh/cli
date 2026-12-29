@@ -48,6 +48,7 @@ type Client struct {
 	Start func(Command) (Process, error)
 
 	mu       sync.Mutex
+	agyProbe chan struct{}
 	verified map[string]string
 	catalogs map[string]cached
 }
@@ -196,11 +197,36 @@ func (c *Client) launcher(ctx context.Context, provider string, access Access, c
 	if info, err := os.Stat(target); err == nil && filepath.IsAbs(target) {
 		key += fmt.Sprint("|", info.Size(), "|", info.ModTime().UnixNano())
 	}
-	c.mu.Lock()
-	known := c.verified[provider] == key
-	c.mu.Unlock()
-	if known {
-		return command, nil
+	// Concurrent team workers share one cold agy startup. A cancelled
+	// waiter must not stop the probe or inherit another caller's deadline.
+	for {
+		c.mu.Lock()
+		if c.verified[provider] == key {
+			c.mu.Unlock()
+			return command, nil
+		}
+		if provider != "antigravity" {
+			c.mu.Unlock()
+			break
+		}
+		active := c.agyProbe
+		if active == nil {
+			c.agyProbe = make(chan struct{})
+			c.mu.Unlock()
+			defer func() {
+				c.mu.Lock()
+				close(c.agyProbe)
+				c.agyProbe = nil
+				c.mu.Unlock()
+			}()
+			break
+		}
+		c.mu.Unlock()
+		select {
+		case <-active:
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		}
 	}
 	if err := os.MkdirAll(c.Home.Dir(), 0o700); err != nil {
 		return nil, err
@@ -210,9 +236,10 @@ func (c *Client) launcher(ctx context.Context, provider string, access Access, c
 		args = append(command[1:len(command):len(command)], "exec", "--help")
 	}
 	timeout := 20 * time.Second
-	// A cold agy --help can take over 30 seconds on a loaded Windows host.
+	// Windows cold starts can exceed a minute under load. Keep the
+	// caller's earlier deadline and never retry a model request.
 	if runtime.GOOS == "windows" && provider == "antigravity" {
-		timeout = time.Minute
+		timeout = defaultTimeout
 	}
 	out, diagnostic, err := c.output(ctx, Command{Path: command[0], Args: args, Dir: c.Home.Dir()}, "", timeout, 1<<20)
 	if cause := context.Cause(ctx); cause != nil {

@@ -1,0 +1,92 @@
+{
+  "calls": [
+    [
+      "read_file",
+      {
+        "path": "a.txt"
+      }
+    ],
+    [
+      "list_dir",
+      {
+        "path": "."
+      }
+    ],
+    [
+      "glob",
+      {
+        "pattern": "*"
+      }
+    ],
+    [
+      "grep",
+      {
+        "pattern": "x"
+      }
+    ],
+    [
+      "write_file",
+      {
+        "path": "a.txt",
+        "content": "y"
+      }
+    ],
+    [
+      "edit_file",
+      {
+        "path": "a.txt",
+        "old_string": "y",
+        "new_string": "z"
+      }
+    ],
+    [
+      "run_shell",
+      {
+        "command": "echo hi"
+      }
+    ],
+    [
+      "mcp__s__t",
+      {
+        "q": 1
+      }
+    ],
+    [
+      "load_note",
+      {}
+    ]
+  ],
+  "answers": [
+    {
+      "allow": true
+    },
+    {
+      "allow": false,
+      "reason": "이유 1"
+    },
+    {
+      "allow": true
+    },
+    {
+      "allow": false,
+      "reason": "이유 3"
+    },
+    {
+      "allow": true
+    },
+    {
+      "allow": false,
+      "reason": "이유 5"
+    },
+    {
+      "allow": true
+    },
+    {
+      "allow": false,
+      "reason": "이유 7"
+    },
+    {
+      "allow": true
+    }
+  ]
+}

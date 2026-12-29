@@ -20,10 +20,16 @@ func (m *chat) dispatch(text string) (tea.Cmd, error) {
 	name, arg := splitArg(text[1:])
 	c := lookup(name)
 	if c == nil {
+		if cmd, ok, err := m.dispatchSkill(name, arg); ok {
+			return cmd, err
+		}
 		return nil, errors.New("명령을 찾을 수 없습니다. /help 에서 목록을 확인하세요.")
 	}
 	if c.run == nil {
 		return nil, fmt.Errorf("/%s · Go 미리보기 미지원 · /help %s", name, name)
+	}
+	if err := m.privateGate(name, arg); err != nil {
+		return nil, err
 	}
 	if m.ext != nil && m.ext.source != "ollama" && (name == "model" || name == "models" || name == "compact" || name == "think" || name == "image") {
 		return nil, errors.New("로컬 모델 전용 명령입니다. /provider ollama 로 전환하세요.")

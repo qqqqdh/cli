@@ -173,7 +173,7 @@ func TestWarm(t *testing.T) {
 	}
 }
 
-// Match the model-facing part of scripts/chat-test.mjs. Keyboard input is
+// Match the model-facing part of go run ./scripts chat-test. Keyboard input is
 // represented by Pending operations, with no background worker or renderer.
 func TestQueuedInterruption(t *testing.T) {
 	for _, key := range []string{"Tab", "Esc", "Ctrl+X"} {

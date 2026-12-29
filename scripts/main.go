@@ -41,6 +41,9 @@ func readJSON(file string, v any) error {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "chat-test" {
+		return chatTest(args[1:])
+	}
 	var pkg metadata
 	if err := readJSON("package.json", &pkg); err != nil {
 		return err
@@ -51,7 +54,26 @@ func run(args []string) error {
 	if pkg.Version == "" || !filepath.IsLocal(pkg.Version) || strings.ContainsAny(pkg.Version, "/\\ \t\n") {
 		return errors.New("invalid package version")
 	}
+	if len(args) == 3 && args[0] == "field" {
+		return field(args[1], args[2])
+	}
+	if len(args) == 2 && args[0] == "check-field" {
+		return checkField(args[1])
+	}
 	switch strings.Join(args, " ") {
+	case "compare":
+		return compareModels()
+	case "claude-evaluation":
+		return evaluateScreens()
+	case "nav17":
+		entry, err := filepath.Abs("node_modules/typescript-language-server/lib/cli.mjs")
+		if err != nil {
+			return err
+		}
+		c := exec.Command("go", "test", "-count=1", "-v", "./internal/codenav", "-run", "^TestNav17$")
+		c.Env = append(os.Environ(), "OLLACODE_NAV17=1", "OLLACODE_JS_LSP="+entry)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		return c.Run()
 	case "", "build":
 		if err := build(pkg, host, "core", "ollacode-core", host.binary("core")); err != nil {
 			return err
@@ -97,7 +119,7 @@ func run(args []string) error {
 	case "check":
 		return check()
 	default:
-		return errors.New("go run ./scripts [build|--all|--ui|pack|release|test|test-go|legacy|check]")
+		return errors.New("go run ./scripts [build|--all|--ui|pack|release|test|test-go|legacy|check|field SOURCE ROOT|check-field ROOT|compare|claude-evaluation|nav17]")
 	}
 }
 

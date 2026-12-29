@@ -1,0 +1,119 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/qqqqdh/ollacode/internal/agent"
+	"github.com/qqqqdh/ollacode/internal/jscompat"
+	"github.com/qqqqdh/ollacode/internal/mcp"
+	"github.com/qqqqdh/ollacode/internal/provider"
+)
+
+func TestPrivateHostAndModel(t *testing.T) {
+	for host, want := range map[string]bool{
+		"": true, "http://127.0.0.1:11434": true, "localhost:11434": true, "http://[::1]:11434": true,
+		"http://192.168.0.5:11434": false, "https://ollama.example.com": false, "http://127.0.0.1.evil.com:11434": false,
+	} {
+		if privateLoopback(host) != want {
+			t.Errorf("host %q", host)
+		}
+	}
+	for model, want := range map[string]bool{"gpt-oss:120b-cloud": true, "qwen3:CLOUD": true, "llama3.1:8b": false, "": false} {
+		if privateCloud(model) != want {
+			t.Errorf("model %q", model)
+		}
+	}
+}
+
+func TestPrivateStrict(t *testing.T) {
+	m := nativeChat(t)
+	errFake := errors.New("fake start")
+	m.ext.client.Start = func(provider.Command) (provider.Process, error) { return nil, errFake }
+	if got := nativeRun(t, m, "/private"); !strings.Contains(got, "상태 · 꺼짐") || !strings.Contains(got, "차단한 요청 · 없음") {
+		t.Fatal(got)
+	}
+	refuse := func(why string, setup, undo func()) {
+		t.Helper()
+		setup()
+		if _, err := m.dispatch("/private strict"); err == nil || m.ext.privacy().strict.Load() {
+			t.Fatal("accepted with " + why)
+		}
+		undo()
+	}
+	cfg := m.ext.cfg
+	refuse("external provider", func() { m.ext.source = "codex" }, func() { m.ext.source = "ollama" })
+	refuse("remote host", func() {
+		m.ext.cfg, _ = jscompat.From(map[string]any{"ollamaHost": "http://10.0.0.2:11434"})
+	}, func() { m.ext.cfg = cfg })
+	model := m.a.Model
+	refuse("cloud model", func() { m.a.Model = "gpt-oss:120b-cloud" }, func() { m.a.Model = model })
+	refuse("pinned MCP tool", func() { m.ext.pins["mcp__a__b"] = mcp.Found{} }, func() { delete(m.ext.pins, "mcp__a__b") })
+	refuse("running task", func() { m.task = func() {} }, func() { m.task = nil })
+	if _, err := m.dispatch("/private ask"); err == nil {
+		t.Fatal("ask accepted")
+	}
+
+	if got := nativeRun(t, m, "/private strict"); !strings.Contains(got, "strict 켜짐") {
+		t.Fatal(got)
+	}
+	for _, input := range []string{"/auto 비밀 내용 secret-42", "/provider codex", "/duo plan x", "/team auto x", "/mcp connect web", "/model gpt-oss:120b-cloud", "/computeruse 메모장 창에서 확인 클릭", "/accounts", "/doctor", "/mode 협업", "/pin a/b"} {
+		if _, err := m.dispatch(input); err == nil || !strings.Contains(err.Error(), "/private strict") {
+			t.Fatalf("%s: %v", input, err)
+		}
+	}
+	for _, input := range []string{"/provider ollama", "/mcp list", "/model llama3.1:8b", "/windev", "/private status", "/mode 일반"} {
+		name, arg := splitArg(input[1:])
+		if err := m.privateGate(name, arg); err != nil {
+			t.Fatalf("%s blocked: %v", input, err)
+		}
+	}
+	if _, err := m.ext.client.Start(provider.Command{Path: `C:\Tools\codex.exe`}); !errors.Is(err, errPrivate) {
+		t.Fatal("external CLI started", err)
+	}
+	report := nativeRun(t, m, "/private status")
+	for _, s := range []string{"상태 · strict", "차단한 요청 · 12건", "외부 모델 선택 · /auto", "외부 CLI 실행 · codex.exe", "통제하지 않음"} {
+		if !strings.Contains(report, s) {
+			t.Fatalf("missing %q\n%s", s, report)
+		}
+	}
+	if strings.Contains(report, "secret-42") || strings.Contains(report, "비밀") {
+		t.Fatal("request content recorded\n" + report)
+	}
+
+	if got := nativeRun(t, m, "/private off"); !strings.Contains(got, "꺼짐") {
+		t.Fatal(got)
+	}
+	if _, err := m.ext.client.Start(provider.Command{Path: "codex"}); !errors.Is(err, errFake) {
+		t.Fatal("original start not restored", err)
+	}
+	if err := m.privateGate("auto", "x"); err != nil {
+		t.Fatal(err)
+	}
+	// Turning strict on again must not wrap Start twice.
+	nativeRun(t, m, "/private strict")
+	nativeRun(t, m, "/private off")
+	if _, err := m.ext.client.Start(provider.Command{Path: "codex"}); !errors.Is(err, errFake) {
+		t.Fatal(err)
+	}
+}
+
+func TestPrivateRemovesDesktopTools(t *testing.T) {
+	m := nativeChat(t)
+	if !slices.ContainsFunc(m.a.Tools, isDesktopTool) {
+		m.a.Tools = append(m.a.Tools, desktopTools(false)...)
+	}
+	nativeRun(t, m, "/private strict")
+	if slices.ContainsFunc(m.a.Tools, isDesktopTool) {
+		t.Fatal("Computer Use tools still exposed in strict mode")
+	}
+	nativeRun(t, m, "/private off")
+	if got := slices.ContainsFunc(m.a.Tools, isDesktopTool); got != (m.desktopEnabled() && m.desktopPolicy(false) == nil) {
+		t.Fatal("tools not restored as at start", got)
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(m.a.Tools), func(t agent.Tool) bool { return !isDesktopTool(t) })); n != 0 && n != len(desktopTools(false)) {
+		t.Fatal("duplicated tools", n)
+	}
+}

@@ -13,7 +13,7 @@
     "verify": "npm test && npm run test:legacy && npm run bench && npm run test:soak && go vet ./...",
     "release:check": "go run ./scripts release",
     "check": "go run ./scripts check",
-    "test:qa": "node qa-repro/run-all.mjs",
+    "test:qa": "go run ./qa-repro",
     "test:restart": "go test -count=1 ./internal/service -run TestServiceCrash",
     "test:go": "go vet ./... && go run ./scripts test-go",
     "test:diff": "go run ./test/diff"

@@ -119,6 +119,9 @@ func lookup(name string) *command {
 	if name == windevCommand.name {
 		return &windevCommand
 	}
+	if name == privateCommand.name {
+		return &privateCommand
+	}
 	if name == sessions.name {
 		return &sessions
 	}
@@ -146,6 +149,9 @@ func matches(q string) []command {
 	}
 	if len(q) >= 3 && strings.HasPrefix(windevCommand.name, q) {
 		out = append(out, windevCommand)
+	}
+	if len(q) >= 3 && strings.HasPrefix(privateCommand.name, q) {
+		out = append(out, privateCommand)
 	}
 	for _, c := range builtins {
 		if strings.HasPrefix(c.name, q) {

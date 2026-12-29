@@ -204,3 +204,52 @@ func TestDesktopPointClick(t *testing.T) {
 		t.Fatal(id, err)
 	}
 }
+
+func TestDesktopIntentLimits(t *testing.T) {
+	p, e := decodeDesktopPlan(`{"window":"Book","actions":[{"action":"invoke","control":"Alpha"},{"action":"invoke","control":"Alpha"}]}`, false)
+	if e != nil || verifyDesktopIntent("Alpha 버튼을 두 번만 눌러", p) != nil || verifyDesktopIntent("버튼 3번만 눌러", p) == nil {
+		t.Fatal(e)
+	}
+	p.Actions[1]["control"] = "Beta"
+	if verifyDesktopIntent("버튼 두 번만", p) == nil {
+		t.Fatal("extra navigation")
+	}
+	p, e = decodeDesktopPlan(`{"window":"Book","actions":[{"action":"set","control":"Line","text":"XYZ"}]}`, false)
+	if e != nil || verifyDesktopIntent("XYZ 입력", p) != nil || verifyDesktopIntent("ABC 입력", p) == nil {
+		t.Fatal("literal")
+	}
+}
+
+func TestDesktopUnrequestedButton(t *testing.T) {
+	p, e := decodeDesktopPlan(`{"window":"Tools","actions":[{"action":"invoke","control":"Inspect"},{"action":"invoke","control":"Open"},{"action":"invoke","control":"Finish"}]}`, false)
+	if e != nil || verifyDesktopIntent("Inspect에서 OPEN 다음 Finish", p) == nil {
+		t.Fatal("extra button from window title")
+	}
+	if verifyDesktopIntent("Inspect 누른 뒤 Open 다음 Finish", p) != nil {
+		t.Fatal("explicit actions")
+	}
+	p.Actions = p.Actions[1:]
+	if verifyDesktopIntent("Open 다음 Finish", p) != nil {
+		t.Fatal("two actions")
+	}
+}
+
+func TestDesktopNumbered(t *testing.T) {
+	b := desktopBinding{room: "Desk", choices: []desktopChoice{{"Amount", "edit", "set"}, {"Go", "button", "invoke"}}}
+	p, e := b.decode(`[{"id":1,"text":"45"},{"id":2},{"id":2}]`)
+	if e != nil || b.resolve(&p) != nil || p.Window != "Desk" || len(p.Actions) != 3 || p.Actions[0]["text"] != "45" || p.Actions[1]["control"] != "Go" || p.Actions[2]["action"] != "invoke" {
+		t.Fatal(p, e)
+	}
+	if !strings.Contains(string(b.format().Bytes()), "enum") {
+		t.Fatal("unconstrained IDs")
+	}
+	for _, raw := range []string{`[]`, `[{"id":0}]`, `[{"id":3}]`, `[{"id":1}]`, `[{"id":1,"text":null}]`, `[{"id":2,"text":"x"}]`, `[{"id":2,"window":"other"}]`, `[{"id":"1","text":"x"}]`, `[{"id":2},{"id":-1}]`, "[" + strings.Repeat(`{"id":2},`, 12) + `{"id":2}]`} {
+		if _, e := b.decode(raw); e == nil {
+			t.Fatal(raw)
+		}
+	}
+	b.choices = append(b.choices, b.choices[1])
+	if b.resolve(&p) == nil {
+		t.Fatal("ambiguous label")
+	}
+}

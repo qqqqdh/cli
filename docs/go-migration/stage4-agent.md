@@ -44,8 +44,8 @@ go test -count=1 -cover ./internal/agent ./cmd/ollacode-agent-preview ./internal
 go test -race -count=2 ./internal/agent ./cmd/ollacode-agent-preview
 go run ./scripts
 node --test test/tool-rounds.test.js test/context.test.js
-node scripts/chat-test.mjs .
-node scripts/chat-test.mjs . --escape
+go run ./scripts chat-test .
+go run ./scripts chat-test . --escape
 ```
 
 - 차등 검사는 Node와 저장소의 JS 의존성이 필요하다. 이번에는 잠금 파일 기준으로

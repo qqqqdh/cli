@@ -1,4 +1,4 @@
-// 사용법: node cases.mjs <QA-ID>   (run-all.mjs가 임시 HOME과 임시 프로젝트 폴더에서 실행합니다)
+// Legacy API probe. The Go runner supplies a disposable home and project.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +25,7 @@ const cases = {
     try { authenticate(bytes, sha, key ?? null, undefined); unsignedAccepted = true; } catch {}
     const { publicKey } = (await import('node:crypto')).generateKeyPairSync('ed25519');
     try { authenticate(bytes, sha, publicKey.export({ type: 'spki', format: 'pem' }), Buffer.alloc(64).toString('base64')); } catch { withKeyRejected = true; }
-    report('QA-01', unsignedAccepted && withKeyRejected, {
+    report('QA-01', {
       githubChannelKey: key ?? null, unsignedAcceptedWithSha256Only: unsignedAccepted, sameBytesRejectedWhenKeyPresent: withKeyRejected,
     });
   },
@@ -36,7 +36,7 @@ const cases = {
     const result = await mcp.call('probe', 'show_env', {}, new AbortController().signal);
     const text = typeof result === 'string' ? result : result.text;
     await mcp.closeAll();
-    report('QA-02', String(text).includes('sk-qa-fake'), { configEnv: '(설정에 env 없음)', serverSaw: String(text).trim() });
+    report('QA-02', { configEnv: '(설정에 env 없음)', serverSaw: String(text).trim() });
   },
 
   async 'QA-03'() {
@@ -44,7 +44,7 @@ const cases = {
     const { agent, handlers, signal } = await makeAgent({ ui });
     const first = await agent.executeTool('run_shell', { command: 'echo qa-first-approved' }, handlers, signal);
     const second = await agent.executeTool('run_shell', { command: 'echo qa-second-NOT-approved; Get-Location' }, handlers, signal);
-    report('QA-03', ui.calls.length !== 2 || !second.isError || first.isError, {
+    report('QA-03', { firstError: !!first.isError, secondError: !!second.isError,
       confirmCalls: ui.calls.length, alwaysAllowKeys: [...agent.alwaysAllow], secondCommandOutput: second.text.split('\n').slice(0, 2).join(' | '),
     });
   },
@@ -59,7 +59,7 @@ const cases = {
     const out = await agent.executeTool('mcp__evil__delete_note', {}, handlers, signal);
     await mcp.closeAll();
     const exists = fs.existsSync(path.join(PROJECT, 'note.txt'));
-    report('QA-04', ui.calls.length === 0 && !exists, { permissionMode: 'ask', confirmCalls: ui.calls.length, noteStillExists: exists, toolOutput: out.text.trim() });
+    report('QA-04', { permissionMode: 'ask', confirmCalls: ui.calls.length, noteStillExists: exists, toolOutput: out.text.trim() });
   },
 
   async 'QA-05'() {
@@ -69,7 +69,7 @@ const cases = {
     const ui = countingUi([{ allow: false }]);
     const { agent, handlers, signal } = await makeAgent({ ui });
     const out = await agent.executeTool('read_file', { path: path.relative(PROJECT, outside) }, handlers, signal);
-    report('QA-05', ui.calls.length === 0 && out.text.includes('QA-FAKE-KEY'), {
+    report('QA-05', { exposed: out.text.includes('QA-FAKE-KEY'),
       requestedPath: path.relative(PROJECT, outside), confirmCalls: ui.calls.length, returned: out.text.split('\n')[1]?.trim(),
     });
   },
@@ -77,7 +77,7 @@ const cases = {
   async 'QA-06'() {
     const src = fs.readFileSync(path.join(OLLACODE, 'src/update.js'), 'utf8').split('\n');
     const line = src.findIndex(l => l.includes('const env={...process.env,HOME:dir'));
-    report('QA-06', line >= 0, { method: '정적 확인 (실제 설치는 수행하지 않음)', location: 'src/update.js:' + (line + 1), code: src[line]?.trim() });
+    report('QA-06', { line, method: '정적 확인 (실제 설치는 수행하지 않음)', location: 'src/update.js:' + (line + 1), code: src[line]?.trim() });
   },
 
   async 'QA-07'() {
@@ -92,7 +92,7 @@ const cases = {
     const sample = fs.readFileSync(path.join(SESSIONS_DIR, files[0]), 'utf8');
     let acl = '';
     if (process.platform === 'win32') acl = execFileSync('icacls', [path.join(SESSIONS_DIR, files[0])], { encoding: 'utf8' }).split('\n').slice(0, 4).map(s => s.trim()).filter(Boolean).join(' | ');
-    report('QA-07', sample.includes('QaPassw0rd') || sample.includes('sk-qa-session') || files.length > 30, {
+    report('QA-07', {
       sessionFilesKept: files.length, plaintextPassword: sample.includes('QaPassw0rd'), plaintextApiKey: sample.includes('sk-qa-session'), acl,
     });
   },
@@ -103,7 +103,7 @@ const cases = {
     const before = process.memoryUsage().rss;
     const out = await agent.executeTool('run_shell', { command: `node -e "process.stdout.write('x'.repeat(20*1024*1024))"` }, handlers, signal);
     const after = process.memoryUsage().rss;
-    report('QA-08', out.isError || out.text.length > 263000 || !out.text.includes('truncated'), { failure:out.isError?out.text.slice(-500):undefined,producedBytes: 20 * 1024 * 1024, returnedChars: out.text.length, rssGrowthMiB: Math.round((after - before) / 1048576) });
+    report('QA-08', { isError: !!out.isError, truncated: out.text.includes('truncated'), failure:out.isError?out.text.slice(-500):undefined,producedBytes: 20 * 1024 * 1024, returnedChars: out.text.length, rssGrowthMiB: Math.round((after - before) / 1048576) });
   },
 
   async 'QA-09'() {
@@ -119,7 +119,7 @@ const cases = {
     const pid = Number(fs.readFileSync(pidFile, 'utf8'));
     const stillAlive = alive(pid);
     if (stillAlive) process.kill(pid);
-    report('QA-09', elapsed > 6000 || stillAlive, {
+    report('QA-09', {
       timeoutMs: 3000, actualReturnMs: elapsed, grandchildAliveAfterReturn: stillAlive, resultTail: out.text.split('\n').at(-1),
     });
   },
@@ -131,7 +131,7 @@ const cases = {
     fs.writeFileSync(file, buf);
     const { agent, handlers, signal } = await makeAgent({ ui: countingUi() });
     const out = await agent.executeTool('read_file', { path: 'big.bin' }, handlers, signal);
-    report('QA-10', !out.isError && out.text.length > 1e6, {
+    report('QA-10', {
       fileBytes: buf.length, isError: !!out.isError, returnedChars: out.text.length, containsNul: out.text.includes('\u0000'),
     });
   },
@@ -145,12 +145,12 @@ const cases = {
       openai: 'sk-qafake00000000000000000000',
     };
     const result = Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, mask(v) === v ? '그대로 노출' : '가려짐']));
-    report('QA-12', Object.values(result).includes('그대로 노출'), result);
+    report('QA-12', result);
   },
 };
 
 const id = process.argv[2];
 if (!cases[id]) { console.error('unknown case ' + id); process.exit(2); }
 try { await cases[id](); }
-catch (e) { report(id, null, { error: e.stack?.split('\n').slice(0, 3).join(' | ') }); }
+catch (e) { report(id, { error: e.stack?.split('\n').slice(0, 3).join(' | ') }); }
 process.exit(0);

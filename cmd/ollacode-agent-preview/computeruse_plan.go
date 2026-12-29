@@ -281,11 +281,12 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 			if err != nil {
 				return "", err
 			}
+			ctx = context.WithValue(ctx, desktopBindingKey{}, binding)
 			plan, err = m.makeDesktopPlan(ctx, binding.prompt(goal), false)
 			if err == nil {
 				err = binding.resolve(&plan)
 			}
-			ctx = context.WithValue(ctx, desktopBindingKey{}, binding)
+
 		} else {
 			plan, err = m.makeDesktopPlan(ctx, goal, physical)
 		}
@@ -294,6 +295,11 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 	}
 	if err != nil {
 		return "", err
+	}
+	if !physical && !local {
+		if err := verifyDesktopIntent(goal, plan); err != nil {
+			return "", err
+		}
 	}
 	n, err := executeDesktopPlan(ctx, a, plan, physical)
 	body := fmt.Sprintf("창 %q · 입력 요청 %d/%d건 전송. 앱 결과를 확인하세요.", plan.Window, n, len(plan.Actions))
@@ -328,10 +334,16 @@ func (m *chat) makeDesktopPlan(ctx context.Context, goal string, physical bool) 
 	}
 	opts, _ := jscompat.From(map[string]any{"temperature": 0, "num_ctx": a.Config.NumCtx, "num_predict": 768})
 	planner := desktopPlanner
+	format := planFormat(physical)
+	binding, _ := ctx.Value(desktopBindingKey{}).(*desktopBinding)
+	if !physical && binding != nil {
+		planner = numberedPlanner
+		format = binding.format()
+	}
 	if physical {
 		planner += " For a physical mouse click on a named button use pointclick with the exact label. For semantic activation use invoke. Never estimate coordinates."
 	}
-	reply, err := a.Ollama.Complete(ctx, ollama.Request{Model: a.Model, Messages: []*jscompat.Value{msg("system", planner), msg("user", goal)}, Options: opts, KeepAlive: a.KeepAlive, Think: a.Think, Whole: true, Format: planFormat(physical)})
+	reply, err := a.Ollama.Complete(ctx, ollama.Request{Model: a.Model, Messages: []*jscompat.Value{msg("system", planner), msg("user", goal)}, Options: opts, KeepAlive: a.KeepAlive, Think: a.Think, Whole: true, Format: format})
 	if err != nil {
 		return desktopPlan{}, err
 	}
@@ -340,6 +352,9 @@ func (m *chat) makeDesktopPlan(ctx context.Context, goal string, physical bool) 
 	a.Stats.Turns++
 	if !reply.Done {
 		return desktopPlan{}, errors.New("계획 생성 중단")
+	}
+	if !physical && binding != nil {
+		return binding.decode(reply.Text)
 	}
 	return decodeDesktopPlan(reply.Text, physical)
 }

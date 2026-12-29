@@ -1,4 +1,4 @@
-// QA 재현 공통 도구. run-all.mjs가 HOME/USERPROFILE을 임시 폴더로 바꾼 자식 프로세스에서 각 사례를 실행합니다.
+// Go 실행기가 사례별 임시 홈과 프로젝트를 지정합니다.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -52,8 +52,8 @@ export async function makeAgent({ ui, mcpServers = {}, permissionMode = 'ask' } 
   return { agent, mcp, handlers, signal: new AbortController().signal };
 }
 
-export function report(id, reproduced, evidence) {
+export function report(id, evidence) {
   const tools = Object.fromEntries(trace.filter(r => r.planId && r.tool).map(r => [r.planId, r.tool]));
   const core = trace.map(r => `${r.method} ${r.tool ?? tools[r.planId] ?? '?'} → ${r.outcome}`);
-  console.log(JSON.stringify({ id, reproduced, evidence, core }));
+  console.log(JSON.stringify({ id, evidence, core }));
 }

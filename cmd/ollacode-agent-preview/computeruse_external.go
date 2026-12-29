@@ -18,6 +18,10 @@ func (m *chat) externalDesktopPlan(ctx context.Context, goal string, physical bo
 		return desktopPlan{}, errors.New("외부 CLI 연결과 이미지 첨부 여부를 확인하세요")
 	}
 	prompt := compactDesktopPrompt
+	binding, _ := ctx.Value(desktopBindingKey{}).(*desktopBinding)
+	if !physical && binding != nil {
+		prompt = numberedPlanner
+	}
 	if physical {
 		prompt = desktopPlanner + " Output only minified JSON with window and actions. Allowed action objects: click(x,y), drag(x,y,to_x,to_y), scroll(x,y,steps), key(text), pointclick(control), invoke(control). Include action name in action. Request:\n"
 	}
@@ -38,6 +42,9 @@ func (m *chat) externalDesktopPlan(ctx context.Context, goal string, physical bo
 	}
 	if physical {
 		return decodeDesktopPlan(raw, true)
+	}
+	if binding != nil {
+		return binding.decode(raw)
 	}
 	return compactDesktopPlan(raw)
 }

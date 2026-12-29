@@ -323,6 +323,23 @@ func (w window) sendInput(ctx context.Context, r Request, verify func() error, a
 			return Result{}, err
 		}
 		if r.Action == "scroll" {
+			// Wait for hover routing, then recheck focus, cursor and occlusion before a single wheel event.
+			time.Sleep(80 * time.Millisecond)
+			if err := verify(); err != nil {
+				return Result{}, err
+			}
+			var cursor [2]int32
+			pt := [2]int32{int32(*r.X), int32(*r.Y)}
+			if ok, _, _ := user.NewProc("ClientToScreen").Call(h, uintptr(unsafe.Pointer(&pt))); ok == 0 {
+				return Result{}, stale
+			}
+			if ok, _, _ := user.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&cursor))); ok == 0 || cursor != pt {
+				return Result{}, stale
+			}
+			under, _, _ := user.NewProc("WindowFromPoint").Call(uintptr(uint32(pt[0])) | uintptr(uint32(pt[1]))<<32)
+			if root, _, _ := user.NewProc("GetAncestor").Call(under, 2); root != h {
+				return Result{}, stale
+			}
 			if err := send(0, 0, 0x800, int32(*r.Steps*120)); err != nil {
 				return Result{}, err
 			}

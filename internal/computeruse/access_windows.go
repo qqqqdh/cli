@@ -279,6 +279,8 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 			}
 		}()
 	}
+	var excelResult string
+	var excelErr error
 	verified := false
 	if r.Action == "invoke" {
 		p := chosen.buttonPattern()
@@ -286,11 +288,30 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 			return Result{}, stale
 		}
 		defer p.release()
+		var sheet *object
+		var initial excelState
+		if app == "excel.exe" {
+			if ok, _, _ := user.NewProc("IsWindowEnabled").Call(w.handle); ok == 0 {
+				return Result{}, stale
+			}
+			sheet = excelWindow(w.handle)
+			if sheet == nil {
+				return Result{}, errors.New("Excel 창 확인 실패")
+			}
+			defer sheet.release()
+			initial = readExcel(sheet)
+			if !initial.valid() || chosen.describe(w).Token != r.Control {
+				return Result{}, stale
+			}
+		}
 		if err := w.verify(ctx); err != nil {
 			return Result{}, err
 		}
 		if !p.call(3) {
 			return Result{}, stale
+		}
+		if sheet != nil {
+			excelResult, excelErr = w.excelChange(ctx, sheet, initial)
 		}
 	} else {
 		if !chosen.textTarget(w, chosen.number(21)) {
@@ -344,6 +365,9 @@ func (w window) access(ctx context.Context, r Request) (Result, error) {
 	}
 	if before != w.handle && after == w.handle {
 		return Result{}, errors.New("앱이 포커스를 가져왔습니다. 요청은 이미 전달됐으므로 반복하지 말고 결과를 확인하세요")
+	}
+	if excelErr != nil || excelResult != "" {
+		return Result{Text: excelResult}, excelErr
 	}
 	if r.Action == "set" {
 		if !verified {

@@ -85,7 +85,11 @@ func run(args []string) error {
 		fallthrough
 	case "test-go":
 		// Avoid replaying thousands of Windows PATH lookups in Go's test result cache.
-		c := exec.Command("go", "test", "-count=1", "-p=2", "./...")
+		testArgs := []string{"test", "-count=1"}
+		if runtime.GOOS == "windows" {
+			testArgs = append(testArgs, "-p=2", "-timeout=20m")
+		}
+		c := exec.Command("go", append(testArgs, "./...")...)
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		return c.Run()
 	case "legacy":

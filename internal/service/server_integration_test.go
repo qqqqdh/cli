@@ -85,7 +85,8 @@ func TestServiceTeam(t *testing.T) {
 		err = os.WriteFile(filepath.Join(req.Dir, label+".txt"), []byte(label+"\n"), 0600)
 		return provider.Result{Text: "TEAM_OK"}, err
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	// The recovery, reassignment and review all share this Git integration deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	if err := s.Serve(ctx); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -47,6 +48,14 @@ func TestHunkSelectionMatchesJS(t *testing.T) {
 
 func setupTeam(t *testing.T) (string, Plan, Options) {
 	t.Helper()
+	// Avoid logging every Windows PATH candidate for each Git subprocess.
+	if runtime.GOOS == "windows" {
+		gitPath, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", filepath.Dir(gitPath)+";"+os.Getenv("PATH"))
+	}
 	root := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("HOME", home)

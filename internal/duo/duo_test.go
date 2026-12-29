@@ -486,6 +486,7 @@ type step struct {
 	Edits []change `json:"edits"`
 	Text  string   `json:"text"`
 	Fail  string   `json:"fail,omitempty"`
+	Stop  string   `json:"stop,omitempty"` // the reason to stop the run after the edits
 }
 
 type runCase struct {

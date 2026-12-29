@@ -17,6 +17,7 @@ import (
 )
 
 type extensions struct {
+	desktopMode                     string // set only while dispatching a slash command
 	cfg                             *jscompat.Value
 	client                          *provider.Client
 	registry                        *skills.Registry
@@ -47,6 +48,9 @@ func (m *chat) initExtensions() error {
 	x.fast = x.cfg.Get("fast").Truthy()
 	x.pony = x.cfg.Get("ponytail").Text()
 	m.ext = x
+	if m.desktopEnabled() && m.desktopPolicy(false) == nil {
+		m.a.Tools = append(m.a.Tools, desktopTools(false)...)
+	}
 	return nil
 }
 func (x *extensions) close() {
@@ -230,8 +234,11 @@ func nativeCommand(m *chat, name, arg string) (tea.Cmd, error) {
 			if action == "sprint" {
 				warning = "외부 CLI가 현재 프로젝트 파일을 직접 수정할 수 있습니다."
 			}
-			if name == "team" && warning != "" && action != "ask" {
-				warning = "외부 CLI에 프로젝트 접근·편집 허용 · 원본 적용 전 별도 확인"
+			if name == "team" && warning != "" {
+				warning = "팀 설정에 따라 Ollama 또는 외부 CLI에 프로젝트 접근·편집 허용 · 원본 적용 전 별도 확인"
+				if action == "ask" {
+					warning = "선택한 팀 모델에 질문과 관련 자료 전송 · 읽기 전용"
+				}
 			}
 			if name == "auto" {
 				warning = route(arg) + " · 별도 요청 · 현재 대화 제외"
@@ -284,5 +291,5 @@ func (m *chat) loadSkills() {
 			external = append(external, path.Text())
 		}
 	}
-	m.ext.registry = skills.New(skills.Options{Home: m.media.home, CWD: m.media.dir, External: external, Bundled: bundledSkills()})
+	m.ext.registry = skills.New(skills.Options{Home: m.media.home, CWD: m.media.dir, External: external, Bundled: bundledSkills(), ComputerUse: true})
 }

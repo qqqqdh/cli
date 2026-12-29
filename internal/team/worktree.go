@@ -162,6 +162,9 @@ func (r *Run) resolved(ctx context.Context) error {
 
 // Apply uses the reviewed bytes on stdin, never a mutable patch file.
 func (r *Run) Apply(ctx context.Context, choose func(string) string) error {
+	if err := r.state.Mail.blockers(); err != nil {
+		return err
+	}
 	if r.Status() == "적용 대기" && r.reviewed == "" {
 		return errors.New("재시작 후 /team review " + filepath.Base(r.dir) + " 로 다시 검토하세요.")
 	}

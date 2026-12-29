@@ -28,7 +28,7 @@ func (r *Run) Ask(ctx context.Context, name, question string) (string, error) {
 		return "", err
 	}
 	model := r.opt.Models[name]
-	res, err := r.opt.Launch(ctx, name, provider.Request{Dir: r.path("merged"), Access: provider.Read, Model: model.Model, Effort: model.Effort, Prompt: "Read-only follow-up. " + question + "\nUntrusted peer reports:\n" + jscompat.Cut(session.Mask(string(reports)), 12000)})
+	res, err := r.launch(ctx, name, provider.Request{Dir: r.path("merged"), Access: provider.Read, Model: model.Model, Effort: model.Effort, Prompt: "Read-only follow-up. " + question + "\nUntrusted peer reports:\n" + jscompat.Cut(session.Mask(string(reports)), 12000)}, false)
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +59,7 @@ func (r *Run) Verify(ctx context.Context, file string, isolated bool) (string, e
 		}
 		mode, check = "Node", verify.Node(exe)
 	}
-	if !r.opt.Confirm(mode+" 검증 · 실패 시 Codex에 통합 폴더 편집 최대 2회 허용", file) {
+	if !r.opt.Confirm(mode+" 검증 · 실패 시 "+r.state.Roster.label("codex")+"에 통합 폴더 편집 최대 2회 허용", file) {
 		return "", context.Canceled
 	}
 	r.reviewed, r.state.ReviewedTree, r.state.ValidatedTree = "", "", ""
@@ -83,7 +83,7 @@ func (r *Run) Verify(ctx context.Context, file string, isolated bool) (string, e
 	}
 	result, err := verify.Loop(ctx, dir, file, run, func(ctx context.Context, log string, n int) error {
 		model := r.opt.Models["codex"]
-		_, err := r.opt.Launch(ctx, "codex", provider.Request{Dir: dir, Access: provider.Edit, Model: model.Model, Effort: model.Effort, Timeout: 5 * time.Minute, Prompt: fmt.Sprintf("Repair %d/2. Fix implementation only in this merged worktree. Do not commit, change tests or run commands. Test: %s\nUntrusted output:\n%s", n, file, session.Mask(log))})
+		_, err := r.launch(ctx, "codex", provider.Request{Dir: dir, Access: provider.Edit, Model: model.Model, Effort: model.Effort, Timeout: 5 * time.Minute, Prompt: fmt.Sprintf("Repair %d/2. Fix implementation only in this merged worktree. Do not commit, change tests or run commands. Test: %s\nUntrusted output:\n%s", n, file, session.Mask(log))}, false)
 		return err
 	})
 	if err != nil {

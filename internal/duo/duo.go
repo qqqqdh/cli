@@ -21,11 +21,12 @@ type Task struct {
 	Access             provider.Access
 	Timeout            time.Duration
 
-	Review         bool     // ends with a verdict
-	Observed       []string // files whose final content must be reviewed
-	AllowSatisfied bool     // "nothing to change" is an acceptable verdict
-	WantFiles      bool     // the plan has to assign files
-	Assigned       []string // files the participant may edit; nil means no list was made
+	Mail           func([]string) error // optional team outbox, handled by the host
+	Review         bool                 // ends with a verdict
+	Observed       []string             // files whose final content must be reviewed
+	AllowSatisfied bool                 // "nothing to change" is an acceptable verdict
+	WantFiles      bool                 // the plan has to assign files
+	Assigned       []string             // files the participant may edit; nil means no list was made
 }
 
 // Runner does the work and returns the report.

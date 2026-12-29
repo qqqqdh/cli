@@ -24,9 +24,15 @@ func record(v any) {
 	_ = json.NewEncoder(f).Encode(v)
 }
 
-// hang tells the test that everything before the pause was printed.
+// hang tells the test that everything before the pause was printed. With FAKE_LOCK the report
+// is a folder, which like a file under a lasting lock cannot be unlinked.
 func hang() {
-	_ = os.WriteFile(os.Getenv("FAKE_LOG")+".hang", nil, 0o600)
+	report := os.Getenv("FAKE_LOG") + ".hang"
+	if os.Getenv("FAKE_LOCK") != "" {
+		_ = os.Mkdir(report, 0o700)
+	} else {
+		_ = os.WriteFile(report, nil, 0o600)
+	}
 	time.Sleep(time.Minute)
 }
 
@@ -44,6 +50,9 @@ func main() {
 	case len(args) > 1 && args[0] == "mcp":
 		fmt.Print(os.Getenv("FAKE_MCP"))
 		return
+	}
+	if file := os.Getenv("FAKE_PID"); file != "" { // only the call itself, not the checks before it
+		_ = os.WriteFile(file, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 	in := bufio.NewReader(os.Stdin)
 	if live := os.Getenv("FAKE_LIVE"); live != "" {

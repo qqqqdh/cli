@@ -70,8 +70,8 @@ func (m *chat) pageLines() []string {
 		} else if c := lookup(strings.TrimPrefix(p.topic, "/")); c != nil {
 			switch c.name {
 			case "team":
-				rows = append(rows, ui.WrapWords("/team ask ID 모델 질문\n/team verify ID 테스트파일\n/team isolated ID 테스트파일", w)...)
-				rows = append(rows, ui.WrapWords("/team show ID\n/team monitor ID\n/team resume ID\n/team reassign ID 기존모델 새모델 추가지시\n/team finish ID\n/team review ID\nTab 전환 · D 변경 · I 지시 · P 우선 요청", w)...)
+				rows = append(rows, ui.WrapWords("/team start --models ollama/모델 A | B | C\n/team auto --models ollama/a,codex,ollama/b 목표\n/team ask ID 작업명 질문\n/team verify ID 테스트파일\n/team isolated ID 테스트파일", w)...)
+				rows = append(rows, ui.WrapWords("/team show ID\n/team monitor ID\n/team send ID 작업명 메시지\n/team resolve ID 번호 사유\n/team resume ID\n/team reassign ID 기존모델 새모델 추가지시\n/team finish ID\n/team review ID\nTab 전환 · D 변경 · I 지시 · P 우선 요청", w)...)
 			case "resume", "recover", "sessions":
 				rows = append(rows, "--save · /sessions · /resume ID · /recover 번호")
 			case "archive":

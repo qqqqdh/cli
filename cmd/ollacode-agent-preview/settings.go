@@ -57,6 +57,9 @@ func (m *chat) settings(name, arg string) (tea.Cmd, error) {
 	case "mode", "permissions", "provider", "yolo":
 		options := []string{"일반", "설계", "편집", "협업"}
 		if name == "provider" {
+			if arg == "agy" {
+				arg = "antigravity"
+			}
 			options = provider.Names
 		}
 		if name == "yolo" {
@@ -193,13 +196,26 @@ func (x *extensions) externalChat(ctx context.Context, r ollama.Request) iter.Se
 
 func (m *chat) wrapAsk(ask askFunc) askFunc {
 	x, a := m.ext, m.a
-	if x.mode == "일반" && !x.fast && (x.pony == "" || x.pony == "off") && x.source == "ollama" && len(x.pins) == 0 {
+	hasDesktop := slices.ContainsFunc(a.Tools, isDesktopTool)
+	mode := x.desktopMode
+	if mode == "" && !hasDesktop && x.mode == "일반" && !x.fast && (x.pony == "" || x.pony == "off") && x.source == "ollama" && len(x.pins) == 0 {
 		return ask
 	}
 	turn := m.current
 	original := a.Config
 	c := original
 	c.Tools = slices.Clone(c.Tools)
+	if mode != "" && m.desktopPlanEnabled() && m.desktopActionPolicy(mode != "--vision" && mode != "--locate", true) == nil {
+		c.Tools = slices.DeleteFunc(c.Tools, isDesktopTool)
+		c.Tools = append(c.Tools, desktopTools(false)...)
+		m.addDesktop(&c, mode == "--foreground")
+	} else if hasDesktop {
+		if m.desktopEnabled() && m.desktopPolicy(false) == nil {
+			m.addDesktop(&c, mode == "--foreground")
+		} else {
+			c.Tools = slices.DeleteFunc(c.Tools, isDesktopTool)
+		}
+	}
 	if x.source != "ollama" {
 		c.Chat = x.externalChat
 	}
@@ -220,6 +236,9 @@ func (m *chat) wrapAsk(ask askFunc) askFunc {
 	m.restoreAgent = &old
 	*a = *tmp
 	return func(t *agent.Turn, emit func(string, string)) (string, error) {
+		if mode != "" {
+			return m.runDesktopPlan(t, mode == "--foreground", emit)
+		}
 		if x.source != "ollama" && len(m.media.active) > 0 {
 			return "", errors.New("외부 모델에서는 이미지를 전송할 수 없습니다.")
 		}

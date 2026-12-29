@@ -13,6 +13,7 @@ import (
 	"github.com/qqqqdh/ollacode/internal/atomicfile"
 	"github.com/qqqqdh/ollacode/internal/config"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
+	"github.com/qqqqdh/ollacode/skills/computeruse"
 )
 
 type Skill struct {
@@ -23,6 +24,7 @@ type Skill struct {
 }
 
 type Options struct {
+	ComputerUse bool // include the native CLI's embedded skill without a skills directory
 	Home     config.Home
 	CWD      string
 	Bundled  string   // folder with the built-in skills
@@ -129,6 +131,11 @@ func (r *Registry) Reload() {
 	r.skills = nil
 	seen := map[string]bool{}
 	for _, src := range r.sources() {
+		if src.Source == "builtin" && r.opt.ComputerUse && !seen["computeruse"] {
+			meta, _ := Frontmatter(computeruse.Instructions)
+			r.skills = append(r.skills, Skill{Name:"computeruse", Description:meta["description"], ArgumentHint:meta["argument-hint"], Source:"builtin", Core:true})
+			seen["computeruse"] = true
+		}
 		if src.Dir == "" {
 			continue
 		}
@@ -282,6 +289,10 @@ func (r *Registry) Suggest(text string, limit int) []Skill {
 
 // Render returns the instructions for the model with $ARGUMENTS filled in.
 func (r *Registry) Render(s Skill, args string) (string, error) {
+	if s.Name == "computeruse" && s.Source == "builtin" && s.File == "" && r.opt.ComputerUse {
+		_, body := Frontmatter(computeruse.Instructions)
+		return strings.ReplaceAll(body, "$ARGUMENTS", args), nil
+	}
 	text, err := readText(s.File)
 	if err != nil {
 		return "", err

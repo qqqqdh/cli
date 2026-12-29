@@ -103,6 +103,9 @@ func (b *teamMonitor) view(width int) tea.View {
 		if i == b.selected {
 			mark = "› "
 		}
+		if len(w.Pending) > 0 {
+			state = fmt.Sprintf("미확인 %d · 미해결 %d · %s", w.Unconfirmed, len(w.Pending), state)
+		}
 		rows = append(rows, mark+label+" · "+state)
 	}
 	w := b.Rows[b.selected]
@@ -123,6 +126,12 @@ func (b *teamMonitor) view(width int) tea.View {
 	}
 	lines := []string{fmt.Sprintf("TEAM %s · %s · 완료 %d/%d", b.ID, b.Status, done, len(b.Rows))}
 	lines = append(lines, rows...)
+	if !b.typing && !b.changes {
+		lines = append(lines, w.Pending[:min(len(w.Pending), 4)]...)
+		if len(w.Pending) > 4 {
+			lines = append(lines, fmt.Sprintf("+%d · /team show %s", len(w.Pending)-4, b.ID))
+		}
+	}
 	lines = append(lines, detail, b.Message, b.notice, hint)
 	for i, line := range lines {
 		if width > 0 {

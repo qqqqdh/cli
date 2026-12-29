@@ -316,6 +316,9 @@ func localTurn(ctx context.Context, cfg *jscompat.Value, t Task) (report string,
 		}
 		_ = fields.Set("writes", object("type", "array", "items", object("type", "object", "properties", object("path", name, "content", text), "required", []string{"path", "content"})))
 	}
+	if t.Mail != nil {
+		_ = fields.Set("messages", texts)
+	}
 	if t.WantFiles {
 		for _, role := range []string{"architect", "reviewer"} {
 			_ = fields.Set(role+"Files", object("type", "array", "items", text, "description", "Relative paths the "+role+" must create or edit."))
@@ -379,6 +382,24 @@ func localTurn(ctx context.Context, cfg *jscompat.Value, t Task) (report string,
 			continue
 		}
 		said := answer.Get("report")
+		var rows []string
+		if t.Mail != nil && (status == "OK" || status == "BLOCKED") {
+			out := answer.Get("messages")
+			if out.Kind() != jscompat.Array || len(out.Items()) > 60 {
+				return "", nil, errors.New("팀 메시지 형식 오류")
+			}
+			for _, item := range out.Items() {
+				if item.Kind() != jscompat.String || strings.ContainsAny(item.Text(), "\r\n") {
+					return "", nil, errors.New("팀 메시지는 한 줄씩 입력하세요.")
+				}
+				rows = append(rows, item.Text())
+			}
+			if status == "BLOCKED" && len(rows) > 0 && len(writes) == 0 {
+				if err := t.Mail(rows); err != nil {
+					return "", nil, err
+				}
+			}
+		}
 		if !slices.Contains(statuses, status) || said.Kind() != jscompat.String || jscompat.Trim(said.Text()) == "" {
 			if said.Truthy() {
 				return "", nil, errors.New(said.Text())
@@ -390,6 +411,14 @@ func localTurn(ctx context.Context, cfg *jscompat.Value, t Task) (report string,
 		}) {
 			return "", nil, errors.New("담당 파일 범위를 벗어난 편집입니다.")
 		}
+		if t.Mail != nil {
+			for _, x := range writes {
+				name := strings.ToLower(strings.ReplaceAll(x.Get("path").Text(), "\\", "/"))
+				if strings.HasPrefix(name, ".ollacode-") && (strings.HasSuffix(name, ".inbox") || strings.HasSuffix(name, ".outbox")) {
+					return "", nil, errors.New("팀 우편함은 직접 편집할 수 없습니다.")
+				}
+			}
+		}
 		written = []string{}
 		for _, x := range writes {
 			changed, err := w.write(ctx, x.Get("path"), x.Get("content"))
@@ -398,6 +427,11 @@ func localTurn(ctx context.Context, cfg *jscompat.Value, t Task) (report string,
 			}
 			if changed {
 				written = append(written, x.Get("path").Text())
+			}
+		}
+		if len(rows) > 0 {
+			if err := t.Mail(rows); err != nil {
+				return "", nil, err
 			}
 		}
 		report = jscompat.Trim(said.Text())

@@ -63,10 +63,17 @@ func Post(home config.Home, cwd, id, to, body string) (string, error) {
 		return "", err
 	}
 	var state struct {
-		Status string `json:"status"`
+		Status string    `json:"status"`
+		Mail   *teamMail `json:"mail"`
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return "", err
+	}
+	if !state.Mail.valid() {
+		return "", errors.New("지원하지 않는 팀 통신 형식")
+	}
+	if state.Mail != nil && (jscompat.Len(body) > 1400 || len(state.Mail.Items) >= 60) {
+		return "", errors.New("팀 메시지 한도 · 본문 1400자, 총 60건")
 	}
 	if state.Status != "작업 중" {
 		return "", errors.New("진행 중인 팀이 아닙니다.")
@@ -77,6 +84,9 @@ func Post(home config.Home, cwd, id, to, body string) (string, error) {
 	}
 	if err := publish(dir, "message-"+atomicfile.UUID(), data); err != nil {
 		return "", err
+	}
+	if state.Mail != nil {
+		return "팀 우편함에 등록 · 전달 여부는 /team monitor " + id + " 에서 확인하세요.", nil
 	}
 	return "팀 우편함에 등록 · 읽음 여부는 모델별로 다릅니다.", nil
 }
@@ -109,8 +119,23 @@ func publish(dir *os.Root, name string, data []byte) error {
 	return err
 }
 
+const mailLimit = 32 << 10
+
+// Inboxes accumulate up to 60 messages of 1400 UTF-16 units plus headers.
+const inboxLimit = 256 << 10
+const messageLimit = 60
+
+const mailErrorPrefix = "메시지 오류 · "
+
 func readMail(dir *os.Root, name string) ([]byte, error) {
-	const limit = 32768
+	// Invalid inputs can be skipped, but treating an unsafe inbox as empty
+	// would replace its entire history on the next delivery.
+	limit := int64(mailLimit)
+	rejected := errors.New("우편함 파일 확인 필요 · 32KiB 이내 일반 파일만 허용")
+	if strings.HasSuffix(name, ".inbox") {
+		limit = inboxLimit
+		rejected = fmt.Errorf("수신함 크기 초과 또는 확인 실패 · %s", name)
+	}
 	info, err := dir.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -119,7 +144,7 @@ func readMail(dir *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, nil
+		return nil, rejected
 	}
 	f, err := dir.Open(name)
 	if err != nil {
@@ -131,15 +156,18 @@ func readMail(dir *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	if !os.SameFile(info, actual) {
-		return nil, nil
+		return nil, rejected
 	}
 	n, err := permission.FileLinks(f)
-	if err != nil || n != 1 {
+	if err != nil {
 		return nil, err
 	}
+	if n != 1 {
+		return nil, rejected
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if len(data) > limit {
-		return nil, nil
+	if int64(len(data)) > limit || int64(len(data)) != info.Size() {
+		return nil, rejected
 	}
 	return data, err
 }
@@ -168,25 +196,33 @@ func (m *mailbox) run(ctx context.Context, dir, id string, report func(string)) 
 	for {
 		select {
 		case <-ctx.Done():
+			if m.syncTeam != nil {
+				return nil, m.syncTeam(true)
+			}
 			err := m.sync()
 			return m.history, err
 		case <-tick.C:
 			if err := m.sync(); err != nil {
-				report("메시지 오류 · " + err.Error())
+				report(mailErrorPrefix + err.Error())
 			}
 		}
 	}
 }
 
 type mailbox struct {
-	root    *os.Root
-	prefix  string
-	seen    map[string]bool
-	history []string
-	report  func(string)
+	syncTeam func(bool) error
+	root     *os.Root
+	prefix   string
+	seen     map[string]bool
+	pending  map[string]bool
+	history  []string
+	report   func(string)
 }
 
 func (m *mailbox) sync() error {
+	if m.syncTeam != nil {
+		return m.syncTeam(false)
+	}
 	entries, err := fs.ReadDir(m.root.FS(), ".")
 	if err != nil {
 		return err
@@ -236,7 +272,20 @@ func (m *mailbox) sync() error {
 }
 
 func (m *mailbox) deliver(key, from, to, body string) error {
-	if m.seen[key] || !recipient(to) || body == "" || len(m.history) >= 60 {
+	if m.seen[key] || !recipient(to) || body == "" || len(m.history) >= messageLimit {
+		return nil
+	}
+	// A partial broadcast owns one slot, even when a new Post is polled
+	// first. Rebuild reservations from persisted per-recipient receipts.
+	if m.pending == nil {
+		m.pending = make(map[string]bool)
+		for receipt, sent := range m.seen {
+			if id, _, ok := strings.Cut(receipt, "\x00"); ok && sent && !m.seen[id] {
+				m.pending[id] = true
+			}
+		}
+	}
+	if !m.pending[key] && len(m.history)+len(m.pending) >= messageLimit {
 		return nil
 	}
 	line := from + " → " + to + " " + mailText(body)
@@ -252,6 +301,9 @@ func (m *mailbox) deliver(key, from, to, body string) error {
 		}
 		dest := m.prefix + ".inbox"
 		raw, err := readMail(dir, dest)
+		if err == nil && len(raw)+len(line)+1 > inboxLimit {
+			err = errors.New("수신함 크기 한도 초과 · 256KiB")
+		}
 		if err == nil {
 			err = publish(dir, dest, append(raw, line+"\n"...))
 		}
@@ -260,7 +312,9 @@ func (m *mailbox) deliver(key, from, to, body string) error {
 			return err
 		}
 		m.seen[receipt] = true
+		m.pending[key] = true
 	}
+	delete(m.pending, key)
 	m.seen[key] = true
 	m.history = append(m.history, line)
 	m.report("메시지 · " + line)

@@ -3,8 +3,10 @@ package team
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,7 +26,7 @@ func (r *Run) assignments() string {
 	var lines []string
 	for i, name := range workers {
 		if r.patches[name] == "" {
-			lines = append(lines, name+" → "+r.provider(name)+" · "+r.state.Tasks[i])
+			lines = append(lines, name+" → "+r.state.Roster.label(r.provider(name))+" · "+r.state.Tasks[i])
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -50,6 +52,23 @@ func (r *Run) lock() (*os.File, error) {
 
 // Open reloads under an exclusive lock. The caller must release it after the command.
 func Open(ctx context.Context, root, id string, opt Options, previous *Run) (*Run, func(), error) {
+	r, dir, err := openRunDir(root, id, opt)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer dir.Close()
+	lock, err := r.lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = r.restore(ctx, dir, previous); err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
+	return r, func() { lock.Close() }, nil
+}
+
+func openRunDir(root, id string, opt Options) (*Run, *os.Root, error) {
 	if !teamID.MatchString(id) || opt.Home == "" || opt.Launch == nil || opt.Confirm == nil {
 		return nil, nil, errors.New("팀 ID와 실행 설정을 확인하세요.")
 	}
@@ -73,22 +92,35 @@ func Open(ctx context.Context, root, id string, opt Options, previous *Run) (*Ru
 	if err != nil {
 		return nil, nil, err
 	}
-	defer dir.Close()
 	// Git reports physical paths even if the temporary home starts with /var.
 	physical, err := filepath.EvalSymlinks(dir.Name())
 	if err != nil {
+		dir.Close()
 		return nil, nil, err
 	}
 	r := &Run{dir: physical, root: root, opt: opt, patches: map[string]string{}}
-	lock, err := r.lock()
+	return r, dir, nil
+}
+
+// Reuse Open's validation without taking the caller's run.lock a second time.
+// Never restore into the live run or replace the assignments being confirmed.
+func (r *Run) checkStopped(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, dir, err := openRunDir(r.root, filepath.Base(r.dir), r.opt)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	if err = r.restore(ctx, dir, previous); err != nil {
-		lock.Close()
-		return nil, nil, err
+	defer dir.Close()
+	if err := current.restore(ctx, dir, nil); err != nil {
+		return err
 	}
-	return r, func() { lock.Close() }, nil
+	if current.root != r.root || current.dir != r.dir || current.Status() != "중단" ||
+		current.stateHash != r.stateHash || !maps.Equal(current.patches, r.patches) {
+		return errors.New("중단 기록 또는 패치가 변경되었습니다. 팀 상태를 다시 확인하세요.")
+	}
+	return ctx.Err()
 }
 
 func (r *Run) restore(ctx context.Context, dir *os.Root, previous *Run) error {
@@ -98,9 +130,13 @@ func (r *Run) restore(ctx context.Context, dir *os.Root, previous *Run) error {
 	}
 	s := &r.state
 	bad := errors.New("팀 상태와 작업 폴더가 일치하지 않습니다. /team show ID로 확인하세요.")
-	if json.Unmarshal(raw, s) != nil || s.Base == "" || len(s.Tasks) != len(workers) || s.Workers == nil || s.Reports == nil || len(s.History) == 0 {
+	if json.Unmarshal(raw, s) != nil || !s.Mail.valid() || s.Base == "" || len(s.Tasks) != len(workers) || s.Workers == nil || s.Reports == nil || len(s.History) == 0 {
 		return bad
 	}
+	if s.Roster.validate() != nil || s.Roster != nil && s.Mail == nil {
+		return bad
+	}
+	r.stateHash = sha256.Sum256(raw)
 	waves, err := s.Plan.Waves()
 	if err != nil {
 		return err
@@ -133,7 +169,13 @@ func (r *Run) restore(ctx context.Context, dir *os.Root, previous *Run) error {
 		if err != nil {
 			return err
 		}
+		if name != "merged" {
+			_, err = readMail(child, ".ollacode-"+filepath.Base(r.dir)+".inbox")
+		}
 		child.Close()
+		if err != nil {
+			return fmt.Errorf("%s 수신함 확인 실패: %w", name, err)
+		}
 		path := r.path(name)
 		info, err := git(ctx, path, "", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--absolute-git-dir", "HEAD", "--abbrev-ref", "HEAD")
 		if err != nil {
@@ -162,6 +204,10 @@ func (r *Run) restore(ctx context.Context, dir *os.Root, previous *Run) error {
 			if s.Status != "작업 중" && s.Status != "중단" {
 				return bad
 			}
+			// A retry would overwrite an unrecorded patch.
+			if _, err := dir.Lstat(name + ".patch"); !errors.Is(err, os.ErrNotExist) {
+				return bad
+			}
 			if a != nil && a.Ended == 0 {
 				a.Error = "이전 실행 중단"
 			}
@@ -181,6 +227,11 @@ func (r *Run) restore(ctx context.Context, dir *os.Root, previous *Run) error {
 		r.patches[name] = staged
 	}
 	r.mail.seen = maps.Clone(s.Receipts)
+	// Older snapshots mixed poll errors into messages. Delivered lines
+	// always start with a sender, even when their body quotes an error.
+	s.Messages = slices.DeleteFunc(s.Messages, func(line string) bool {
+		return strings.HasPrefix(line, mailErrorPrefix)
+	})
 	r.mail.history = slices.Clone(s.Messages)
 	switch s.Status {
 	case "작업 중", "중단":

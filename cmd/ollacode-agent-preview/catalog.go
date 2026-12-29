@@ -113,6 +113,9 @@ var shortcuts = []struct{ name, desc string }{
 }
 
 func lookup(name string) *command {
+	if name == desktopCommand.name {
+		return &desktopCommand
+	}
 	if name == sessions.name {
 		return &sessions
 	}
@@ -135,6 +138,9 @@ func matches(q string) []command {
 		return out
 	}
 	q = strings.ToLower(q)
+	if len(q) >= 4 && strings.HasPrefix(desktopCommand.name, q) {
+		out = append(out, desktopCommand)
+	}
 	for _, c := range builtins {
 		if strings.HasPrefix(c.name, q) {
 			out = append(out, c)

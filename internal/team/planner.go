@@ -20,7 +20,9 @@ type Task struct {
 
 type Plan map[string]Task
 
-const prompt = `Inspect this repository without edits. Split the goal into exactly three independently editable tasks, one per worker (claude, codex, antigravity), each producing actual file changes in distinct files. Include paths, shared API signatures and acceptance tests. Each worktree starts at HEAD. Only predecessor reports, not their files, are shared. Prefer parallel tasks; list dependencies only when needed. Return only JSON {"claude":{"task":"...","after":[]},"codex":{"task":"...","after":[]},"antigravity":{"task":"...","after":["codex"]}}. Goal: `
+const assignment = `Split the goal into exactly three independently editable tasks, one per worker (claude, codex, antigravity), each producing actual file changes in distinct files. Include paths, shared API signatures and acceptance tests. Each worktree starts at HEAD. Only predecessor reports, not their files, are shared. Prefer parallel tasks; list dependencies only when needed.`
+
+const prompt = `Inspect this repository without edits. ` + assignment + ` Return only JSON {"claude":{"task":"...","after":[]},"codex":{"task":"...","after":[]},"antigravity":{"task":"...","after":["codex"]}}. Goal: `
 
 // PlanTeam accepts a provider.Client.Run method or a test runner.
 func PlanTeam(ctx context.Context, goal, cwd, model string, run func(context.Context, string, provider.Request) (provider.Result, error)) (Plan, error) {
@@ -104,6 +106,10 @@ type Job struct {
 
 // ExecutePlan waits only for direct dependencies, then returns all outcomes in wave order.
 func ExecutePlan(ctx context.Context, p Plan, work func(context.Context, string, int) (string, error)) ([]Job, error) {
+	return executePlan(ctx, p, work, nil)
+}
+
+func executePlan(ctx context.Context, p Plan, work func(context.Context, string, int) (string, error), local func(string) bool) ([]Job, error) {
 	waves, err := p.Waves()
 	if err != nil {
 		return nil, err
@@ -111,13 +117,23 @@ func ExecutePlan(ctx context.Context, p Plan, work func(context.Context, string,
 	names := slices.Concat(waves...)
 	jobs := make([]Job, len(names))
 	done := make(map[string]chan struct{}, len(names))
+	wait := make([]chan struct{}, len(names))
+	// Serialize local inference in topological order without turning a failed
+	// independent job into a failed dependency.
+	var lastLocal chan struct{}
 	for i, name := range names {
 		jobs[i].Name = name
 		done[name] = make(chan struct{})
+		if local != nil && local(name) {
+			wait[i], lastLocal = lastLocal, done[name]
+		}
 	}
 	for i, name := range names {
 		go func() {
 			defer close(done[name])
+			if wait[i] != nil {
+				<-wait[i]
+			}
 			for _, dep := range p[name].After {
 				<-done[dep]
 				if err := jobs[slices.Index(names, dep)].Err; err != nil {

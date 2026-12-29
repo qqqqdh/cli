@@ -95,6 +95,132 @@ console.log(JSON.stringify([result,...m.history,...['claude','codex','antigravit
 	}
 }
 
+func TestInboxPreservesMessages(t *testing.T) {
+	_, dir := room(t)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	dest := filepath.Join("codex", prefix+".inbox")
+	const lineBytes = len("user → codex 첫째\n")
+	for _, size := range []int{
+		32767, 32768, 32769,
+		inboxLimit - lineBytes, inboxLimit - lineBytes + 1,
+		inboxLimit - 1, inboxLimit, inboxLimit + 1,
+	} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			m := mailbox{root: root, prefix: prefix, seen: map[string]bool{}, report: func(string) {}}
+			want := strings.Repeat("x", size-1) + "\n"
+			put(t, dir, dest, want)
+			delivered := 0
+			for _, body := range []string{"첫째", "둘째"} {
+				line := "user → codex " + body + "\n"
+				err := m.deliver(body, "user", "codex", body)
+				if len(want)+len(line) > inboxLimit {
+					if err == nil {
+						t.Fatal("oversized delivery accepted")
+					}
+				} else {
+					if err != nil {
+						t.Fatal(err)
+					}
+					delivered++
+					want += line
+				}
+				if len(m.history) != delivered || len(m.seen) != 2*delivered {
+					t.Fatalf("delivered=%d history=%v seen=%v", delivered, m.history, m.seen)
+				}
+				got, err := root.ReadFile(dest)
+				if err != nil || string(got) != want {
+					t.Fatalf("got %d bytes, want %d: %v", len(got), len(want), err)
+				}
+			}
+		})
+	}
+}
+
+func TestInboxFinalDrainPreservesUnsafeDestination(t *testing.T) {
+	for _, kind := range []string{"full", "directory", "hardlink", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			home, dir := room(t)
+			dest := filepath.Join(dir, "codex", prefix+".inbox")
+			original := dest
+			want := "keep\n"
+			switch kind {
+			case "full":
+				want = strings.Repeat("x", inboxLimit)
+			case "directory":
+				if err := os.Mkdir(dest, 0700); err != nil {
+					t.Fatal(err)
+				}
+				original = filepath.Join(dest, "keep")
+			case "hardlink", "symlink":
+				original = filepath.Join(dir, "codex", "keep")
+			}
+			if err := os.WriteFile(original, []byte(want), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "hardlink" {
+				if err := os.Link(original, dest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "symlink" {
+				if err := os.Symlink("keep", dest); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
+			before, err := os.Lstat(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Post(home, string(home), testID, "codex", "pending"); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var m mailbox
+			history, err := m.run(ctx, dir, testID, func(s string) { t.Error(s) })
+			if err == nil || len(history) != 0 || len(m.seen) != 0 {
+				t.Fatalf("history=%v seen=%v err=%v", history, m.seen, err)
+			}
+			after, err := os.Lstat(dest)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatalf("destination replaced: %v", err)
+			}
+			if got, err := os.ReadFile(original); err != nil || string(got) != want {
+				t.Fatalf("original changed: got %d bytes, err=%v", len(got), err)
+			}
+		})
+	}
+}
+
+func TestPartialBroadcastReservesOneSlotPerKey(t *testing.T) {
+	_, dir := room(t)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	m := mailbox{root: root, prefix: prefix, report: func(string) {}, history: make([]string, 58),
+		seen: map[string]bool{"partial\x00claude": true, "partial\x00codex": true}}
+	for _, key := range []string{"allowed", "over-limit", "partial", "over-limit"} {
+		to := "antigravity"
+		if key == "partial" {
+			to = "all"
+		}
+		if err := m.deliver(key, "user", to, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := root.ReadFile(filepath.Join("antigravity", prefix+".inbox"))
+	if err != nil || string(got) != "user → antigravity allowed\nuser → all partial\n" ||
+		len(m.history) != 60 || m.seen["over-limit"] {
+		t.Fatalf("got %q, messages=%d: %v", got, len(m.history), err)
+	}
+}
+
 func TestMailLimitsAndRetry(t *testing.T) {
 	home, dir := room(t)
 	for _, bad := range [][3]string{{"../", "all", "msg"}, {testID, "../", "msg"}, {testID, "all", " "}} {

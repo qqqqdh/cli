@@ -203,7 +203,7 @@ func (m *chat) teamCommand(ctx context.Context, action, arg string) (string, err
 	x, h, dir := m.ext, m.media.home, m.media.dir
 	id, rest := splitArg(arg)
 	r := x.runs[id]
-	opt := team.Options{Home: h, Models: map[string]team.Model{}, Launch: x.client.Run, Confirm: func(label, body string) bool { return m.confirmWork(ctx, label, body) }, Progress: func(p team.Progress) {
+	opt := team.Options{Home: h, Config: x.cfg, Models: map[string]team.Model{}, Launch: x.client.Run, Confirm: func(label, body string) bool { return m.confirmWork(ctx, label, body) }, Progress: func(p team.Progress) {
 		if m.send != nil && ctx.Err() == nil {
 			m.send(p)
 		}
@@ -246,12 +246,23 @@ func (m *chat) teamCommand(ctx context.Context, action, arg string) (string, err
 		to, text := splitArg(rest)
 		return team.Post(h, dir, id, to, text)
 	case "start", "auto":
+		if strings.HasPrefix(id, "--") {
+			if id != "--models" {
+				return "", errors.New("/team start|auto [--models ollama/모델] 작업")
+			}
+			var spec string
+			spec, arg = splitArg(rest)
+			opt.Roster, err = team.ParseRoster(spec)
+			if err != nil {
+				return "", err
+			}
+		}
 		var plan team.Plan
 		if action == "auto" {
 			if arg == "" {
 				return "", errors.New("/team auto 목표")
 			}
-			plan, err = team.PlanTeam(ctx, arg, dir, x.cfg.Get("providerModels").Get("claude").Text(), x.client.Run)
+			plan, err = opt.Auto(ctx, arg, dir)
 			if err != nil {
 				return "", err
 			}
@@ -278,8 +289,17 @@ func (m *chat) teamCommand(ctx context.Context, action, arg string) (string, err
 		id = filepath.Base(r.Dir())
 		x.runs[id] = r
 	default:
-		if !slices.Contains([]string{"resume", "retry", "reassign", "review", "finish", "apply", "ask", "verify", "isolated"}, action) {
-			return "", errors.New("start|auto|status|show|monitor|send|resume|retry|reassign|ask|verify|isolated|review|finish|apply")
+		if !slices.Contains([]string{"resume", "retry", "reassign", "resolve", "review", "finish", "apply", "ask", "verify", "isolated"}, action) {
+			return "", errors.New("start|auto|status|show|monitor|send|resume|retry|reassign|resolve|ask|verify|isolated|review|finish|apply")
+		}
+		if action == "resolve" {
+			policy, err := h.Policy("ollama")
+			if err != nil {
+				return "", err
+			}
+			if policy.Denied("write") || policy.HasSandbox {
+				return "", errors.New("팀 기록 쓰기 권한 필요")
+			}
 		}
 		var release func()
 		r, release, err = team.Open(ctx, dir, id, opt, r)
@@ -289,6 +309,13 @@ func (m *chat) teamCommand(ctx context.Context, action, arg string) (string, err
 		defer release()
 		x.runs[id] = r
 		switch action {
+		case "resolve":
+			num, reason := splitArg(rest)
+			index, parseErr := strconv.Atoi(num)
+			if parseErr != nil {
+				return "", errors.New("/team resolve ID 번호 사유")
+			}
+			err = r.Resolve(ctx, index, reason)
 		case "ask":
 			name, question := splitArg(rest)
 			return r.Ask(ctx, name, question)
@@ -327,7 +354,7 @@ func (m *chat) teamCommand(ctx context.Context, action, arg string) (string, err
 			}
 		}
 	}
-	return id + " · " + r.Status() + "\n" + r.Dir(), err
+	return id + " · " + r.Status() + "\n" + r.Dir() + r.MailStatus(), err
 }
 
 func (m *chat) pickPatch(ctx context.Context, patch string) string {

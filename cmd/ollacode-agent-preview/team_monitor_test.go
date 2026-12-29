@@ -13,6 +13,15 @@ import (
 	"github.com/qqqqdh/ollacode/internal/team"
 )
 
+func TestTeamMonitorRequests(t *testing.T) {
+	b := teamMonitor{Progress: team.Progress{ID: "deadbeef-001", Status: "검토 보류", Rows: []team.WorkerProgress{{Name: "codex", Provider: "claude", Ended: 1, Unconfirmed: 1, Pending: []string{"#21 block 미확인 · 만료 토큰", "#32 request 확인"}}}}}
+	view := b.view(80).Content
+	for _, text := range []string{"codex → claude", "미확인 1", "미해결 2", "#21 block", "#32 request"} {
+		if !strings.Contains(view, text) {
+			t.Fatal(view)
+		}
+	}
+}
 func TestTeamMonitorKeysAndCancel(t *testing.T) {
 	m := nativeChat(t)
 	const id = "deadc0de-123"

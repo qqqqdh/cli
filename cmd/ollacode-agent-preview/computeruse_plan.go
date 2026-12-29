@@ -60,7 +60,7 @@ func (b *desktopBatch) bind(raw string, confirm func(string) bool) (string, erro
 			return "", errors.New("대상 창이 교체되어 중단했습니다")
 		}
 		if b.window == "" || w.Title != b.title {
-			data, _ := json.MarshalIndent(b.plan.Actions[b.step:], "", "  ")
+			data := desktopSummary(b.plan.Actions[b.step:])
 			body := fmt.Sprintf("창 %q · 컨트롤 조회 및 입력란 전체 교체\n%s", w.Title, data)
 			if b.identity != "" {
 				body = fmt.Sprintf("이전 창 %q · 대상 변경 또는 버튼 실행 후 재확인\n", b.title) + body
@@ -267,8 +267,22 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 		mode = "--foreground"
 	}
 	goal := strings.TrimPrefix(t.Text, "Computer Use "+mode+" ")
-	ctx, cancel := computeruse.WatchPlan(t.Context)
+	parent := t.Context
+	if !physical {
+		parent = computeruse.BackgroundPlan(parent)
+	}
+	ctx, cancel := computeruse.WatchPlan(parent)
 	defer cancel()
+	var reuse, auto, hit bool
+	var key [32]byte
+	var binding *desktopBinding
+	if !physical {
+		op, rest := splitArg(goal)
+		reuse, auto = op == "--reuse", op == "--auto"
+		if reuse || auto {
+			goal = rest
+		}
+	}
 	plan, local, err := m.localDesktopPlan(goal, physical)
 	if !local {
 		if err := m.desktopPolicy(true); err != nil {
@@ -276,15 +290,28 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 		}
 		if room, _, ok := strings.Cut(goal, "에서 "); !physical && ok && strings.TrimSpace(room) != "" {
 			room = strings.TrimSpace(strings.TrimSuffix(room, " 창"))
-			var binding *desktopBinding
 			binding, err = m.discoverDesktop(ctx, room)
 			if err != nil {
 				return "", err
 			}
+			key = desktopKey(m.ext.source, goal, binding)
+			binding.choices = filterDesktop(desktopBody(goal), binding.choices)
+			if len(binding.choices) == 0 {
+				return "", errors.New("사용할 수 있는 고유 후보가 없습니다")
+			}
 			ctx = context.WithValue(ctx, desktopBindingKey{}, binding)
-			plan, err = m.makeDesktopPlan(ctx, binding.prompt(goal), false)
-			if err == nil {
-				err = binding.resolve(&plan)
+			if reuse {
+				plan, hit = m.recallDesktop(key, goal, binding)
+			}
+			if hit {
+				if !m.confirmTurn(m.current, "computeruse · 계획 재사용", "앞선 실행 결과가 맞는지 확인하고 같은 계획을 다시 사용합니다.\n"+desktopSummary(plan.Actions)) {
+					return "", context.Canceled
+				}
+				if err = m.desktopPolicy(true); err != nil {
+					return "", err
+				}
+			} else {
+				plan, err = m.selectDesktop(ctx, binding, goal, auto)
 			}
 
 		} else {
@@ -306,6 +333,12 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 	if err != nil {
 		body += " 중단 · " + err.Error()
 	}
+	if hit {
+		body = "계획 재사용 · 모델 호출 0회 · " + body
+	}
+	if reuse && !hit && binding != nil && err == nil && n == len(plan.Actions) && ctx.Err() == nil {
+		m.rememberDesktop(key, goal, binding, plan)
+	}
 	if local {
 		body = "로컬 실행 · 모델 호출 0회 · " + body
 		status := "전송"
@@ -322,7 +355,7 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 
 func (m *chat) makeDesktopPlan(ctx context.Context, goal string, physical bool) (desktopPlan, error) {
 	a := m.a
-	if m.ext.source != "ollama" {
+	if m.ext.source != "ollama" && ctx.Value(preferLocalDesktop{}) != true {
 		return m.externalDesktopPlan(ctx, goal, physical)
 	}
 	if a.Ollama == nil {
@@ -332,17 +365,19 @@ func (m *chat) makeDesktopPlan(ctx context.Context, goal string, physical bool) 
 		v, _ := jscompat.From(map[string]string{"role": role, "content": text})
 		return v
 	}
-	opts, _ := jscompat.From(map[string]any{"temperature": 0, "num_ctx": a.Config.NumCtx, "num_predict": 768})
+	limit := 768
 	planner := desktopPlanner
 	format := planFormat(physical)
 	binding, _ := ctx.Value(desktopBindingKey{}).(*desktopBinding)
 	if !physical && binding != nil {
-		planner = numberedPlanner
+		limit = desktopBudget(goal, binding)
+		planner = ollamaDesktopPlanner
 		format = binding.format()
 	}
 	if physical {
 		planner += " For a physical mouse click on a named button use pointclick with the exact label. For semantic activation use invoke. Never estimate coordinates."
 	}
+	opts, _ := jscompat.From(map[string]any{"temperature": 0, "num_ctx": a.Config.NumCtx, "num_predict": limit})
 	reply, err := a.Ollama.Complete(ctx, ollama.Request{Model: a.Model, Messages: []*jscompat.Value{msg("system", planner), msg("user", goal)}, Options: opts, KeepAlive: a.KeepAlive, Think: a.Think, Whole: true, Format: format})
 	if err != nil {
 		return desktopPlan{}, err

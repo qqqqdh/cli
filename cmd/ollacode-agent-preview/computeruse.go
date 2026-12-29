@@ -18,7 +18,7 @@ import (
 	guideCU "github.com/qqqqdh/ollacode/skills/computeruse"
 )
 
-var desktopCommand = command{"computeruse", "Windows 앱 조작 · --background | --foreground | --vision | --locate | --tools | --local | --save | --update | --delete | --run | --list", true, runDesktop}
+var desktopCommand = command{"computeruse", "Windows 앱 조작 · --background | --reuse | --auto | --foreground | --vision | --locate | --tools | --local | --save | --update | --delete | --run | --list", true, runDesktop}
 
 func runDesktop(m *chat, _ string, arg string) (tea.Cmd, error) {
 	if err := m.canSwitch(); err != nil {
@@ -34,6 +34,11 @@ func runDesktop(m *chat, _ string, arg string) (tea.Cmd, error) {
 	switch mode {
 	case "--save", "--list", "--update", "--delete":
 		return nil, m.desktopTemplates(mode, goal)
+	case "--reuse", "--auto":
+		if room, body, ok := strings.Cut(goal, "에서 "); !ok || strings.TrimSpace(room) == "" || strings.TrimSpace(body) == "" || strings.HasPrefix(goal, "--") {
+			return nil, errors.New("창 이름에서 작업 형식으로 입력하세요")
+		}
+		mode, goal = "--background", arg
 	case "--local", "--run":
 		mode, goal = "--background", arg
 	case "--vision", "--locate":
@@ -62,7 +67,7 @@ func runDesktop(m *chat, _ string, arg string) (tea.Cmd, error) {
 	}
 	if mode != "--tools" {
 		option, _ := splitArg(goal)
-		if strings.HasPrefix(option, "--") && !(mode == "--background" && (option == "--local" || option == "--run")) {
+		if strings.HasPrefix(option, "--") && !(mode == "--background" && (option == "--local" || option == "--run" || option == "--auto" || option == "--reuse")) {
 			return nil, errors.New("지원하지 않는 computeruse 옵션 조합")
 		}
 		if goal == "" {
@@ -197,6 +202,11 @@ func (m *chat) addDesktop(c *agent.Config, physical bool) {
 			r.TargetLabel, _ = batch.plan.Actions[batch.step]["control"].(string)
 		}
 		r.Tab = tabs[r.Window]
+		if r.Action == "inspect" {
+			if err := computeruse.BindBackground(ctx, r.Window); err != nil {
+				return fail(err.Error())
+			}
+		}
 		out, err := computeruse.Run(ctx, r)
 		if err != nil {
 			return fail(err.Error())

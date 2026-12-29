@@ -17,8 +17,8 @@ import (
 )
 
 var templateName = regexp.MustCompile(`^[가-힣A-Za-z0-9_-]{1,48}$`)
-var localSet = regexp.MustCompile(`^([^";\r\n]+)에\s*("(?:[^"\\]|\\.)*")\s*(?:입력(?:해\s*줘|하기)?|넣어\s*줘|써\s*줘)\s*(;|$)`)
-var localButton = regexp.MustCompile(`^([^";\r\n]+)\s+(?:클릭(?:해\s*줘)?|누르기|눌러\s*줘)\s*(;|$)`)
+var localSet = regexp.MustCompile(`^([^";\r\n]+?)에(?:는)?\s*("(?:[^"\\]|\\.)*")\s*(?:(?:입력(?:해\s*줘|하기)?|넣어\s*줘|써\s*줘)\s*(?:;|$)|(?:입력하고|넣고|쓰고)\s+)`)
+var localButton = regexp.MustCompile(`^([^";\r\n]+?)\s+(?:(?:클릭(?:해\s*줘)?|누르기|눌러\s*줘)\s*(?:;|$)|(?:클릭하고|누르고)\s+)`)
 var localSyntax = errors.New(`예시 · OCWeb 창에서 Number에 "729" 입력; Apply 클릭`)
 
 // Consume every step or reject the entire request. Never guess field names.
@@ -47,7 +47,7 @@ func parseLocalDesktop(goal string) (desktopPlan, error) {
 		} else {
 			return desktopPlan{}, localSyntax
 		}
-		if !strings.HasSuffix(consumed, ";") {
+		if consumed == step && !strings.HasSuffix(consumed, ";") {
 			break
 		}
 		body = step[len(consumed):]

@@ -69,19 +69,15 @@ func (m *chat) discoverDesktop(ctx context.Context, room string) (*desktopBindin
 	if err != nil {
 		return nil, err
 	}
+	if err := computeruse.BindBackground(ctx, w); err != nil {
+		return nil, err
+	}
 	view, err := computeruse.Run(ctx, computeruse.Request{Action: "inspect", Window: w})
 	if err != nil {
 		return nil, err
 	}
 	candidates, err := desktopChoices(view.Text)
 	if err != nil {
-		return nil, err
-	}
-	data, _ := json.MarshalIndent(candidates, "", "  ")
-	if !m.confirmTurn(m.current, "computeruse · "+m.ext.source+"에 요청과 후보 전송", string(data)) {
-		return nil, context.Canceled
-	}
-	if err := m.desktopPolicy(true); err != nil {
 		return nil, err
 	}
 	return &desktopBinding{room, w, view.Tab, candidates}, nil
@@ -91,12 +87,18 @@ const numberedPlanner = `No tools. Output only a JSON array in request order. Ea
 `
 
 func (b *desktopBinding) prompt(goal string) string {
-	var rows []any
-	for i, c := range b.choices {
-		rows = append(rows, []any{i + 1, c.Action, c.Role, c.Label})
+	var rows strings.Builder
+	for _, op := range []string{"set", "invoke"} {
+		fmt.Fprintf(&rows, "%s IDs:", op)
+		for i, c := range b.choices {
+			if c.Action == op {
+				fmt.Fprintf(&rows, " %d %q", i+1, displayChoice(c.Label))
+			}
+		}
+		rows.WriteByte(10)
 	}
-	data, _ := json.Marshal(rows)
-	return fmt.Sprintf("[id,action,role,label]:%s\nRequest: %s", data, goal)
+
+	return rows.String() + "Request: " + goal
 }
 
 func (b *desktopBinding) format() *jscompat.Value {
@@ -128,7 +130,13 @@ func (b *desktopBinding) format() *jscompat.Value {
 func (b *desktopBinding) decode(raw string) (desktopPlan, error) {
 	bad := errors.New("승인된 후보 번호와 입력값을 확인하세요")
 	var steps []map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &steps) != nil || len(steps) < 1 || len(steps) > 12 {
+	if json.Unmarshal([]byte(raw), &steps) != nil {
+		return desktopPlan{}, bad
+	}
+	if steps != nil && len(steps) == 0 {
+		return desktopPlan{}, emptyDesktop
+	}
+	if len(steps) < 1 || len(steps) > 12 {
 		return desktopPlan{}, bad
 	}
 	p := desktopPlan{Window: b.room}
@@ -190,13 +198,13 @@ func verifyDesktopIntent(goal string, p desktopPlan) error {
 		}
 		label, _ := step["control"].(string)
 		key := strings.ToLower(strings.TrimSpace(label))
-		if key != "" && strings.Contains(strings.ToLower(goal), key) {
+		if key != "" && labelPosition(goal, displayChoice(key)) >= 0 {
 			named[key] = true
 		} else {
 			extra = true
 		}
 	}
-	if len(named) >= 2 && extra {
+	if len(named) >= 1 && extra {
 		return errors.New("명시한 버튼 외에 다른 버튼이 계획에 포함됐습니다. 이름과 순서를 확인하세요")
 	}
 	if m := onlyClicks.FindStringSubmatch(goal); m != nil {

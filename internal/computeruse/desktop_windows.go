@@ -66,7 +66,10 @@ func WatchPlan(parent context.Context) (context.Context, context.CancelFunc) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if check(ctx) != nil {
+				if e := check(ctx); e != nil {
+					if errors.Is(e, errActive) {
+						return
+					}
 					cancel()
 					return
 				}
@@ -78,6 +81,12 @@ func WatchPlan(parent context.Context) (context.Context, context.CancelFunc) {
 func check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if bg := background(ctx); bg != nil {
+		active, _, _ := foreground.Call()
+		if err := bg.check(active); err != nil {
+			return err
+		}
 	}
 	state, _, _ := keyState.Call(27)
 	if state&0x8000 != 0 {
@@ -126,6 +135,15 @@ func execute(ctx context.Context, r Request) (Result, error) {
 		h, _, _ = next.Call(h, 2)
 	}
 	if r.Action == "windows" {
+		if bg := background(ctx); bg != nil {
+			handles := make(map[string]uintptr, len(list))
+			for _, w := range list {
+				handles[w.Token] = w.handle
+			}
+			bg.mu.Lock()
+			bg.windows = handles
+			bg.mu.Unlock()
+		}
 		b, _ := json.Marshal(list)
 		return Result{Text: string(b)}, nil
 	}

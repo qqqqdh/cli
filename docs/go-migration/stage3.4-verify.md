@@ -12,7 +12,7 @@
 go build -o dist/ollacode-queue-preview.exe ./cmd/ollacode-queue-preview
 $node = (Get-Command node -CommandType Application).Source
 .\dist\ollacode-queue-preview.exe verify --node $node .\check.cjs
-.\dist\ollacode-queue-preview.exe isolate scripts/isolation-check.mjs
+go run ./scripts isolation-check
 ```
 
 첫 번째 검증 예시는 신뢰하는 `check.cjs` 파일이 있는 프로젝트에서 사용한다.

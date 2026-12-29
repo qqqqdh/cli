@@ -1,4 +1,3 @@
-// node ui-report/capture/verify-wheel.mjs <package root> <folder containing @xterm/headless>
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
@@ -9,6 +8,7 @@ const {Terminal}=require('@xterm/headless');
 const load=name=>import(pathToFileURL(path.resolve(process.argv[2]??'.','src',name+'.js')));
 const {Editor}=await load('editor'),{watchChat}=await load('chatDock');
 const {MarkdownStream}=await load('markdown'),{pinStatus}=await load('terminal');
+const results=[];
 for(const cols of [60,100,156]){
   const rows=24,input=new PassThrough(),t=new Terminal({cols,rows,allowProposedApi:true,convertEol:true});
   let data='';
@@ -27,10 +27,9 @@ for(const cols of [60,100,156]){
   for(let i=0;i<4;i++)editor.redraw();
   input.write(up+down+'\x1b[<0;1;4M\x1b[<0;1;4m');
   const approval=await screen();
-  assert.equal(approval.match(/run_shell/g)?.length,1);
-  assert.equal(t.modes.mouseTrackingMode,'vt200');
-  input.write('n');assert.equal(await ask,2);
-  assert.doesNotMatch(await screen(),/run_shell|require\('fs'\)/);
+  const mode=t.modes.mouseTrackingMode;
+  input.write('n');const choice=await ask;
+  const cleared=await screen();
   const pending=[];
   const stop=watchChat(editor,config,'test','일반',pending,()=>assert.fail('unexpected abort'));
   const stream=new MarkdownStream({out:output});
@@ -38,29 +37,26 @@ for(const cols of [60,100,156]){
   input.write('abc');input.write('\x1b[D');
   input.write(up.slice(0,4));input.write(up.slice(4)+up);
   const older=await screen();
-  assert.match(older,/답변 줄 64\b/);
-  assert.doesNotMatch(older,/답변 줄 70\b/);
   stream.push('답변 줄 71\n');
-  assert.equal(await screen(),older);
+  const held=await screen();
   input.write(down.repeat(3));
-  assert.match(await screen(),/답변 줄 71\b/);
+  const latest=await screen();
   stream.end();stop();
   const options={prompt:()=>'❯ ',history:['PREVIOUS_REQUEST'],onTranscript:()=>assert.fail('unexpected modal'),footer:()=>['footer']};
   const line=editor.readLine(options);
   input.write(up.repeat(3));
   const scrolled=await screen();
-  assert.match(scrolled,/Ollacode/);assert.match(scrolled,/❯ abc/);
-  assert.doesNotMatch(scrolled,/PREVIOUS_REQUEST|답변 줄 71\b|64;1;4M/);
   input.write(down.repeat(3));
-  assert.match(await screen(),/답변 줄 71\b/);
-  input.write('X');input.write('\r');assert.equal(await line,'abXc');
+  const restored=await screen();
+  input.write('X');input.write('\r');const edited=await line;
   const history=editor.readLine(options);
-  input.write('\x1b[A');input.write('\r');assert.equal(await history,'PREVIOUS_REQUEST');
+  input.write('\x1b[A');input.write('\r');const previous=await history;
   const view=editor.viewLines('상세',Array.from({length:50},(_,i)=>'기록 '+i));
-  input.write(down);assert.match(await screen(),/기록 3\n/);
+  input.write(down);const panel=await screen();
   input.write('q');await view;
   editor.restore();unpin();await screen();
-  assert.equal(t.modes.mouseTrackingMode,'none');
+  results.push({cols,approval,mode,choice,cleared,older,held,latest,scrolled,restored,edited,previous,panel,finalMode:t.modes.mouseTrackingMode});
   input.destroy();t.dispose();
-  console.log('PASS',cols,'columns: single approval, mouse isolation, live scroll, draft, keyboard history, panel, restore');
 }
+
+console.log(JSON.stringify(results));

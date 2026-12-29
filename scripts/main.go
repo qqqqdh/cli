@@ -41,6 +41,9 @@ func readJSON(file string, v any) error {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && (args[0] == "verify-wheel" || args[0] == "verify-shell") {
+		return terminalCheck(strings.TrimPrefix(args[0], "verify-"), args[1:])
+	}
 	if len(args) > 0 && args[0] == "chat-test" {
 		return chatTest(args[1:])
 	}
@@ -61,6 +64,8 @@ func run(args []string) error {
 		return checkField(args[1])
 	}
 	switch strings.Join(args, " ") {
+	case "isolation-check":
+		return isolationCheck()
 	case "compare":
 		return compareModels()
 	case "claude-evaluation":

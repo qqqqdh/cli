@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -208,7 +209,12 @@ func (c *Client) launcher(ctx context.Context, provider string, access Access, c
 	if provider == "codex" {
 		args = append(command[1:len(command):len(command)], "exec", "--help")
 	}
-	out, diagnostic, err := c.output(ctx, Command{Path: command[0], Args: args, Dir: c.Home.Dir()}, "", 20*time.Second, 1<<20)
+	timeout := 20 * time.Second
+	// A cold agy --help can take over 30 seconds on a loaded Windows host.
+	if runtime.GOOS == "windows" && provider == "antigravity" {
+		timeout = time.Minute
+	}
+	out, diagnostic, err := c.output(ctx, Command{Path: command[0], Args: args, Dir: c.Home.Dir()}, "", timeout, 1<<20)
 	if cause := context.Cause(ctx); cause != nil {
 		return nil, cause
 	}

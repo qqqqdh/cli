@@ -9,6 +9,8 @@
 | `npm run test:qa` | Go 실행기가 임시 홈과 프로젝트를 만들고 11개 사례를 판정한다. `npm run test:qa -- QA-09`로 하나만 실행할 수 있다. 결과는 `qa-repro/results.json`에 저장한다. |
 | `go run ./scripts chat-test .` | 기존 JS 터미널 이벤트를 수집하고 화면과 암호화 이력을 Go로 검사한다. `--inline`, `--escape`를 지원한다. |
 | `go run ./scripts nav17` | Go 파일 2,501개에서 정확한 심벌을 찾고 TypeScript 정의와 참조를 검사한다. 선택 의존성인 언어 서버가 필요하다. |
+| `go run ./scripts verify-wheel . PATH` 및 `verify-shell . PATH` | PATH는 @xterm/headless 설치 폴더다. 기존 화면에서 휠 이동과 Windows 셸 승인 횟수를 확인한다. |
+| `go run ./scripts isolation-check` | 빌드한 CLI로 Docker 격리를 실행하고 UID, 파일 접근, 쓰기 거부와 네트워크를 검사한다. |
 | `go run ./scripts compare` | 인증된 외부 CLI 세 종류와 Ollacode 대화 경로로 같은 문제를 풀어 응답을 비교한다. |
 | `go run ./scripts claude-evaluation` | 합성 화면과 시험 요약을 마스킹한 후 Claude에 전송한다. 기존 보고서는 덮어쓰지 않는다. |
 | `go run ./scripts field SOURCE ROOT` | 외부 모델이 새 복제본에 변경을 적용한다. 전송과 적용을 허용한 합성 x/net 또는 x/tools 시험 저장소만 사용한다. |

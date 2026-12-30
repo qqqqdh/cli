@@ -378,7 +378,7 @@ func (m *chat) mcpCommand(name, arg string) (tea.Cmd, error) {
 }
 
 func (m *chat) confirmTurn(t *agent.Turn, label, body string) bool {
-	req := &approval{turn: t, file: label, after: body, answer: make(chan bool, 1)}
+	req := &approval{turn: t, file: label, after: body, answer: make(chan bool, 1), confirm: true}
 	if m.send == nil || t.Context.Err() != nil {
 		return false
 	}

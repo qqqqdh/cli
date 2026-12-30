@@ -100,6 +100,7 @@ type approval struct {
 	turn                *agent.Turn
 	file, before, after string
 	answer              chan bool
+	confirm             bool // a yes/no question, not a file diff
 }
 
 func (e *editor) executor(turn *agent.Turn, send func(tea.Msg)) func(context.Context, string, *jscompat.Value) agent.Outcome {
@@ -121,7 +122,7 @@ func (e *editor) executor(turn *agent.Turn, send func(tea.Msg)) func(context.Con
 			return fail("같은 요청을 처리하는 동안 외부에서 파일이 변경되었습니다.")
 		}
 		if !e.auto {
-			req := &approval{turn, e.file, before, after, make(chan bool, 1)}
+			req := &approval{turn, e.file, before, after, make(chan bool, 1), false}
 			send(req)
 			select {
 			case <-ctx.Done():
@@ -178,7 +179,34 @@ func (m *chat) layoutApproval() {
 		return
 	}
 	m.page = 0
+	if req.confirm {
+		m.preview = confirmLines(req.file, req.after, m.width)
+		return
+	}
 	m.preview = editLines(req.file, req.before, req.after, m.width)
+}
+
+// Show a confirmation as readable lines. Labels and values can come from
+// other applications, so escape every non-printable rune instead of quoting the whole body.
+func confirmLines(label, body string, cols int) []string {
+	lines := []string{"확인 · " + safeText(label)}
+	for _, s := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		lines = append(lines, safeText(s))
+	}
+	return wrapCode(lines, cols-1)
+}
+
+func safeText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRuneToASCII(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
 }
 
 func editLines(file, before, after string, cols int) []string {
@@ -233,7 +261,11 @@ func (m *chat) reviewView() tea.View {
 	rows := max(1, m.rows)
 	first := m.page * rows
 	body := strings.Join(m.preview[first:min(first+rows, len(m.preview))], "\n")
-	return tea.NewView(fmt.Sprintf("편집 승인 · %d/%d · PgUp/PgDn\n%s\nCtrl+Y 승인 · Enter/Ctrl+N 거부 · Esc 중단", m.page+1, m.lastPage()+1, body))
+	title := "편집 승인"
+	if m.dialog != nil && m.dialog.confirm {
+		title = "승인 요청"
+	}
+	return tea.NewView(fmt.Sprintf("%s · %d/%d · PgUp/PgDn\n%s\nCtrl+Y 승인 · Enter/Ctrl+N 거부 · Esc 중단", title, m.page+1, m.lastPage()+1, body))
 }
 
 func (m *chat) showApproval(req *approval) {

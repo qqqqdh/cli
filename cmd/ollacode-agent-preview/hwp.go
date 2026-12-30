@@ -98,9 +98,9 @@ func runHWP(m *chat, _ string, arg string) (tea.Cmd, error) {
 		if p.Denied("read") || p.HasSandbox {
 			return nil, errors.New("사용자 정책으로 파일 읽기가 차단돼 /hwp read 를 실행할 수 없습니다")
 		}
-		fileArg, extra := splitArg(rest)
-		if fileArg == "" || extra != "" {
-			return nil, errors.New("사용법 · /hwp read 파일.hwpx")
+		fileArg, err := hwpReadArg(m.media.dir, rest)
+		if err != nil {
+			return nil, err
 		}
 		target, err := hwpResolvePath(m.media.dir, fileArg, false)
 		if err != nil {
@@ -145,6 +145,29 @@ func runHWP(m *chat, _ string, arg string) (tea.Cmd, error) {
 		}), nil
 	default:
 		return nil, errors.New(hwpUsage)
+	}
+}
+
+func hwpReadArg(dir, rest string) (string, error) {
+	rest = strings.TrimSpace(rest)
+	tokens := hwpSplitTokens(rest)
+	switch len(tokens) {
+	case 0:
+		return "", errors.New("사용법 · /hwp read 파일.hwpx")
+	case 1:
+		if strings.HasPrefix(tokens[0], "--") {
+			return "", errors.New("사용법 · /hwp read 파일.hwpx")
+		}
+		return tokens[0], nil
+	default:
+		if !strings.HasPrefix(tokens[0], "--") {
+			if cand, err := hwpResolvePath(dir, rest, false); err == nil {
+				if _, err := os.Stat(cand); err == nil {
+					return rest, nil
+				}
+			}
+		}
+		return "", errors.New("사용법 · /hwp read 파일.hwpx")
 	}
 }
 

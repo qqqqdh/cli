@@ -64,6 +64,18 @@ func TestHWPReadAndFill(t *testing.T) {
 		}
 	}
 
+	// Quoted and unquoted filenames with spaces (#75).
+	spaced := filepath.Join(dir, "과제 양식.hwpx")
+	writeTestHWPX(t, spaced, map[string][]byte{
+		"mimetype":              []byte("application/hwp+zip"),
+		"Contents/section0.xml": []byte(sampleSectionXML),
+	})
+	for _, cmd := range []string{`/hwp read "과제 양식.hwpx"`, `/hwp read 과제 양식.hwpx`} {
+		if out := nativeRun(t, m, cmd); !strings.Contains(out, "제목: {{제목}}") {
+			t.Fatalf("%s failed:\n%s", cmd, out)
+		}
+	}
+
 	dataFile := filepath.Join(dir, "과제내용.md")
 	dataBody := "- 제목: 1차 보고서 <초안> & 검토\n- 작성자: 홍길동\n| 내용 | 정상 입력 완료 |\n- 미사용: 값\n"
 	if err := os.WriteFile(dataFile, []byte(dataBody), 0o600); err != nil {

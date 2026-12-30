@@ -30,13 +30,14 @@ type privateBlock struct {
 }
 
 type privateState struct {
-	strict    atomic.Bool
-	ask       atomic.Bool
-	installed bool
-	desktop   bool // Computer Use tools were removed and must come back on off
-	mu        sync.Mutex
-	blocked   []privateBlock
-	events    []privateBlock
+	strict        atomic.Bool
+	ask           atomic.Bool
+	installed     bool
+	desktop       bool // Computer Use tools were removed and must come back on off
+	mu            sync.Mutex
+	blocked       []privateBlock
+	events        []privateBlock
+	approvedChats []string
 }
 
 // Kept beside extensions so the shared struct does not change.
@@ -97,6 +98,43 @@ func runPrivate(m *chat, _ string, arg string) (tea.Cmd, error) {
 	return nil, nil
 }
 
+func (s *privateState) allowChatApproval(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approvedChats = append(s.approvedChats, text)
+}
+
+func (s *privateState) consumeChatApproval(text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.approvedChats {
+		if t == text {
+			s.approvedChats = slices.Delete(s.approvedChats, i, i+1)
+			return true
+		}
+	}
+	return false
+}
+
+// privateIsLocalProbe identifies local CLI capability/help/version checks that
+// do not send user prompts to an external model.
+func privateIsLocalProbe(args []string) bool {
+	for i, a := range args {
+		switch a {
+		case "--help", "-h", "--version", "-v", "-V":
+			return true
+		case "mcp":
+			if i+1 < len(args) && args[i+1] == "list" {
+				return true
+			}
+		}
+	}
+	if len(args) >= 1 && (args[0] == "help" || args[0] == "version") {
+		return true
+	}
+	return false
+}
+
 func (m *chat) privateInstallHook(s *privateState) {
 	if s.installed {
 		return
@@ -110,7 +148,7 @@ func (m *chat) privateInstallHook(s *privateState) {
 			return nil, errPrivate
 		}
 		proc, err := start(c)
-		if s.ask.Load() && err == nil {
+		if s.ask.Load() && err == nil && !privateIsLocalProbe(c.Args) {
 			s.recordEvent("실제 전송", "외부 CLI 실행", target)
 		}
 		return proc, err
@@ -264,6 +302,70 @@ func (m *chat) privateGate(name, arg string) error {
 	return fmt.Errorf("/private strict · %s 은(는) 차단됩니다 · /private off 로 해제", kind)
 }
 
+// privateExternalTarget returns the external destination of an ordinary chat
+// turn, or "" when the chat stays strictly on local loopback Ollama.
+func (m *chat) privateExternalTarget() string {
+	if m.ext == nil {
+		return ""
+	}
+	x := m.ext
+	if x.source != "ollama" {
+		return x.source
+	}
+	if x.mode == "협업" {
+		return "협업(외부 CLI)"
+	}
+	if host := x.cfg.Get("ollamaHost").Text(); !privateLoopback(host) {
+		return "원격 Ollama(" + host + ")"
+	}
+	if m.a != nil && privateCloud(m.a.Model) {
+		return "클라우드 모델(" + m.a.Model + ")"
+	}
+	return ""
+}
+
+// privateAskChat intercepts ordinary chat turns when /private ask is active and
+// the current chat targets an external provider, remote Ollama or cloud model.
+func (m *chat) privateAskChat(text string, priority bool) (tea.Cmd, bool) {
+	if m.ext == nil {
+		return nil, false
+	}
+	s := m.ext.privacy()
+	if !s.ask.Load() {
+		return nil, false
+	}
+	target := m.privateExternalTarget()
+	if target == "" {
+		return nil, false
+	}
+	masked := jscompat.OneLine(session.Mask(strings.TrimSpace(text)), 240)
+	m.panel = &page{
+		title: fmt.Sprintf("/private ask · 외부 대화 전송 승인 (%s)", target),
+		lines: []string{
+			"목적지 · " + target,
+			"종류 · 일반 대화",
+			"가린 내용 · " + masked,
+			"승인·거절·실제 전송 결과는 /private status 에 구분해 기록됩니다.",
+		},
+		confirmLabel: "전송 승인",
+		confirm: func() tea.Cmd {
+			s.recordEvent("승인", "일반 대화", target)
+			s.allowChatApproval(text)
+			if err := m.turns.Submit(text, priority); err != nil {
+				s.consumeChatApproval(text)
+				m.note = err.Error()
+				return nil
+			}
+			return m.start()
+		},
+		decline: func() {
+			s.recordEvent("거절", "일반 대화", target)
+			m.note = "/private ask · 외부 전송 거절 · " + target
+		},
+	}
+	return nil, true
+}
+
 // privateAskGate asks per-request approval with masked arguments when /private ask is active.
 func (m *chat) privateAskGate(name, arg string, run func() (tea.Cmd, error)) (tea.Cmd, bool) {
 	if m.ext == nil {
@@ -274,6 +376,11 @@ func (m *chat) privateAskGate(name, arg string, run func() (tea.Cmd, error)) (te
 		return nil, false
 	}
 	kind := privateCommandKind(name, arg)
+	if kind == "" && (name == "plan" || name == "review") {
+		if target := m.privateExternalTarget(); target != "" {
+			kind = "외부 모델 요청(" + target + ")"
+		}
+	}
 	if kind == "" {
 		return nil, false
 	}

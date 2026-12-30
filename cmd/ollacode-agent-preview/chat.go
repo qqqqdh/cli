@@ -190,6 +190,8 @@ func (m *chat) submit(priority bool) tea.Cmd {
 	var err error
 	if text[0] == '/' {
 		cmd, err = m.dispatch(text)
+	} else if askCmd, gated := m.privateAskChat(text, priority); gated {
+		cmd = askCmd
 	} else {
 		err = m.turns.Submit(text, priority)
 		if err == nil {

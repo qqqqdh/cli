@@ -15,6 +15,7 @@ import (
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/ollama"
 	"github.com/qqqqdh/ollacode/internal/provider"
+	"github.com/qqqqdh/ollacode/internal/session"
 )
 
 func (m *chat) settings(name, arg string) (tea.Cmd, error) {
@@ -198,7 +199,7 @@ func (m *chat) wrapAsk(ask askFunc) askFunc {
 	x, a := m.ext, m.a
 	hasDesktop := slices.ContainsFunc(a.Tools, isDesktopTool)
 	mode := x.desktopMode
-	if mode == "" && !hasDesktop && x.mode == "일반" && !x.fast && (x.pony == "" || x.pony == "off") && x.source == "ollama" && len(x.pins) == 0 {
+	if mode == "" && !hasDesktop && x.mode == "일반" && !x.fast && (x.pony == "" || x.pony == "off") && x.source == "ollama" && len(x.pins) == 0 && !x.privacy().ask.Load() {
 		return ask
 	}
 	turn := m.current
@@ -241,6 +242,16 @@ func (m *chat) wrapAsk(ask askFunc) askFunc {
 		}
 		if x.source != "ollama" && len(m.media.active) > 0 {
 			return "", errors.New("외부 모델에서는 이미지를 전송할 수 없습니다.")
+		}
+		if x.privacy().ask.Load() {
+			if target := m.privateExternalTarget(); target != "" && !x.privacy().consumeChatApproval(t.Text) {
+				masked := jscompat.OneLine(session.Mask(strings.TrimSpace(t.Text)), 240)
+				if !m.confirmWork(t.Context, "/private ask · 외부 대화 전송 승인 ("+target+")", "목적지 · "+target+"\n가린 내용 · "+masked) {
+					x.privacy().recordEvent("거절", "일반 대화", target)
+					return "", context.Canceled
+				}
+				x.privacy().recordEvent("승인", "일반 대화", target)
+			}
 		}
 		if x.mode == "협업" {
 			if !m.confirmTurn(turn, "세 CLI에 요청과 프로젝트 읽기 권한을 전달합니다.", t.Text) {

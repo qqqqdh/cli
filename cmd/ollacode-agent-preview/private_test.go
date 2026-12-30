@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/qqqqdh/ollacode/internal/agent"
 	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
@@ -195,5 +197,95 @@ func TestPrivateAsk(t *testing.T) {
 	}
 	if got := nativeRun(t, m, "/private off"); !strings.Contains(got, "꺼짐") || egress.Strict() {
 		t.Fatal(got)
+	}
+}
+
+type fakeAskProc struct {
+	strings.Builder
+	done chan struct{}
+	help bool
+}
+
+func (p *fakeAskProc) CloseInput() error { close(p.done); return nil }
+func (p *fakeAskProc) Stdout() io.Reader {
+	<-p.done
+	if p.help {
+		return strings.NewReader("--model --json --sandbox --ephemeral\n")
+	}
+	return strings.NewReader("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"ok\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1}}\n")
+}
+func (p *fakeAskProc) Stop()              {}
+func (p *fakeAskProc) Wait() (int, error) { return 0, nil }
+
+func TestPrivateAskChatAndProbe(t *testing.T) {
+	t.Cleanup(func() { egress.Set(false, nil) })
+	m := nativeChat(t)
+	m.ext.source = "codex"
+	var calls []*fakeAskProc
+	m.send = func(msg tea.Msg) {
+		if a, ok := msg.(nativeApproval); ok {
+			a.answer <- reject
+		}
+	}
+	m.ext.client.Start = func(c provider.Command) (provider.Process, error) {
+		p := &fakeAskProc{done: make(chan struct{}), help: slices.Contains(c.Args, "--help")}
+		calls = append(calls, p)
+		return p, nil
+	}
+	if got := nativeRun(t, m, "/private ask"); !strings.Contains(got, "ask 켜짐") {
+		t.Fatal(got)
+	}
+
+	// Ordinary chat must open a masked approval panel and never call the CLI before approval (#72).
+	m.setDraft("민감 채팅 token=ghp_1234567890123456789012345678")
+	if cmd := m.submit(false); cmd != nil {
+		t.Fatal("chat started before approval")
+	}
+	if m.panel == nil || m.panel.confirm == nil || m.panel.decline == nil {
+		t.Fatal("expected ask approval panel for external chat")
+	}
+	panelBody := strings.Join(m.panel.lines, "\n")
+	if !strings.Contains(panelBody, "목적지 · codex") || !strings.Contains(panelBody, "[REDACTED]") || strings.Contains(panelBody, "ghp_1234567890123456789012345678") {
+		t.Fatalf("bad panel body:\n%s", panelBody)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("CLI called before approval: %d", len(calls))
+	}
+	// Decline records rejection and makes 0 calls.
+	m.panel.decline()
+	m.panel = nil
+	if len(calls) != 0 {
+		t.Fatalf("CLI called after decline: %d", len(calls))
+	}
+
+	// Approve executes once; --help probe must not be counted as an actual transmission (#74).
+	m.setDraft("일반 요청")
+	if cmd := m.submit(false); cmd != nil {
+		t.Fatal("chat started before approval")
+	}
+	cmd := m.panel.confirm()
+	m.panel = nil
+	if cmd == nil {
+		t.Fatal("approved chat did not start")
+	}
+	msg := cmd()
+	m.Update(msg)
+
+	report := nativeRun(t, m, "/private status")
+	if !strings.Contains(report, "건별 승인 기록 · 승인 1건 · 거절 1건 · 실제 전송 1건") {
+		t.Fatalf("unexpected counts (probe likely miscounted):\n%s", report)
+	}
+
+	// Direct queued turn bypassing submit() is still gated in wrapAsk and blocked on reject.
+	beforeCalls := len(calls)
+	if err := m.turns.Submit("직접 큐잉 요청", false); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := m.start(); cmd != nil {
+		msg := cmd()
+		m.Update(msg)
+	}
+	if len(calls) != beforeCalls {
+		t.Fatalf("direct queued turn bypassed ask gate: %d -> %d", beforeCalls, len(calls))
 	}
 }

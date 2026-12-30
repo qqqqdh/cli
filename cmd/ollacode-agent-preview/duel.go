@@ -310,7 +310,6 @@ func duelRemoveWorktrees(dir string, paths []string) {
 			_, _ = runGit(ctx, dir, "worktree", "remove", "--force", p)
 		}
 	}
-	_, _ = runGit(ctx, dir, "worktree", "prune")
 }
 
 func duelRunOne(ctx context.Context, x *extensions, p, wtDir, base, prompt, verifyCmd string) duelEntry {

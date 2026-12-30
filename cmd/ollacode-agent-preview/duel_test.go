@@ -151,3 +151,33 @@ func TestDuelRejectsDirtyAndHeadTamper(t *testing.T) {
 		t.Fatalf("expected tamper and no-change handling:\n%s", got)
 	}
 }
+
+func TestDuelRemovePreservesOtherWorktrees(t *testing.T) {
+	m := nativeChat(t)
+	dir := m.media.dir
+	initDuelRepo(t, dir)
+	root := t.TempDir()
+	other := filepath.Join(root, "other")
+	owned := filepath.Join(root, "owned")
+	for _, wt := range []string{other, owned} {
+		if _, err := runGit(t.Context(), dir, "worktree", "add", "--detach", wt, "HEAD"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(other, other+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Rename(other+"-moved", other)
+	before, err := runGit(t.Context(), dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	duelRemoveWorktrees(dir, []string{owned})
+	after, err := runGit(t.Context(), dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(before, "worktree ") != 3 || strings.Count(after, "worktree ") != 2 || !strings.Contains(after, "/other") {
+		t.Fatalf("other worktree registration lost: before=%d after=%d\n%s", strings.Count(before, "worktree "), strings.Count(after, "worktree "), after)
+	}
+}

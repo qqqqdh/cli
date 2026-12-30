@@ -24,6 +24,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/proc"
 )
@@ -85,6 +86,9 @@ func (s *session) transport(cfg *jscompat.Value, diagnostic *tail) (sdk.Transpor
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			return nil, errors.New("Invalid URL")
 		}
+		if err := egress.Check("MCP 원격 연결", u.Host); err != nil {
+			return nil, err
+		}
 		base := http.DefaultTransport.(*http.Transport).Clone()
 		base.Proxy = nil // 2.0.22 connects directly
 		client := &http.Client{Transport: headers{base, cfg.Get("headers"), origin(u)}}
@@ -98,6 +102,10 @@ func (s *session) transport(cfg *jscompat.Value, diagnostic *tail) (sdk.Transpor
 		spec.Args = append(spec.Args, plain(a))
 	}
 	command := cfg.Get("command").Text()
+	// A local server can still reach the network (npx -y installs packages).
+	if err := egress.Check("MCP 서버 실행", filepath.Base(command)); err != nil {
+		return nil, err
+	}
 	spec.Name = find(command, spec.Dir, spec.Env)
 	p, err := proc.Start(spec)
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {

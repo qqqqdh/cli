@@ -96,6 +96,14 @@ func init() {
 
 }
 
+// Go-only built-in skill commands. Outside builtins so the JS catalog parity holds.
+// Filled in init: /macro dispatches commands, which would make a cycle here.
+var previewCommands []*command
+
+func init() {
+	previewCommands = []*command{&windevCommand, &privateCommand, &crosscheckCommand, &liteCommand, &routeCommand, &macroCommand}
+}
+
 // /sessions is a preview-only shortcut. It must not change the JS index.
 var sessions = command{"sessions", "현재 폴더의 저장된 대화 목록 · --save", false, localCommand}
 var groups = []struct{ label, names string }{
@@ -116,11 +124,10 @@ func lookup(name string) *command {
 	if name == desktopCommand.name {
 		return &desktopCommand
 	}
-	if name == windevCommand.name {
-		return &windevCommand
-	}
-	if name == privateCommand.name {
-		return &privateCommand
+	for _, c := range previewCommands {
+		if name == c.name {
+			return c
+		}
 	}
 	if name == sessions.name {
 		return &sessions
@@ -147,11 +154,10 @@ func matches(q string) []command {
 	if len(q) >= 4 && strings.HasPrefix(desktopCommand.name, q) {
 		out = append(out, desktopCommand)
 	}
-	if len(q) >= 3 && strings.HasPrefix(windevCommand.name, q) {
-		out = append(out, windevCommand)
-	}
-	if len(q) >= 3 && strings.HasPrefix(privateCommand.name, q) {
-		out = append(out, privateCommand)
+	for _, c := range previewCommands {
+		if len(q) >= 3 && strings.HasPrefix(c.name, q) {
+			out = append(out, *c)
+		}
 	}
 	for _, c := range builtins {
 		if strings.HasPrefix(c.name, q) {

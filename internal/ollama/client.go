@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/qqqqdh/ollacode/internal/config"
+	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 )
 
@@ -94,6 +96,22 @@ func (r Request) body() []byte {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	// /private strict: only this computer's Ollama and only local models.
+	if egress.Strict() {
+		if !egress.Loopback(c.host) {
+			return nil, egress.Check("원격 Ollama", "Ollama 주소")
+		}
+		var sent struct {
+			Model string `json:"model"`
+			Name  string `json:"name"`
+		}
+		_ = json.Unmarshal(body, &sent)
+		for _, m := range []string{sent.Model, sent.Name} {
+			if egress.CloudModel(m) {
+				return nil, egress.Check("클라우드 모델", m)
+			}
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, method, c.host+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err

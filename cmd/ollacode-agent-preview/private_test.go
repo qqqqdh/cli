@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/qqqqdh/ollacode/internal/agent"
+	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/mcp"
 	"github.com/qqqqdh/ollacode/internal/provider"
@@ -29,6 +30,7 @@ func TestPrivateHostAndModel(t *testing.T) {
 }
 
 func TestPrivateStrict(t *testing.T) {
+	t.Cleanup(func() { egress.Set(false, nil) })
 	m := nativeChat(t)
 	errFake := errors.New("fake start")
 	m.ext.client.Start = func(provider.Command) (provider.Process, error) { return nil, errFake }
@@ -73,8 +75,15 @@ func TestPrivateStrict(t *testing.T) {
 	if _, err := m.ext.client.Start(provider.Command{Path: `C:\Tools\codex.exe`}); !errors.Is(err, errPrivate) {
 		t.Fatal("external CLI started", err)
 	}
+	// The internal gate sees the same switch: a Run that skips the commands still stops.
+	if !egress.Strict() {
+		t.Fatal("internal switch not set")
+	}
+	if _, err := m.ext.client.Run(t.Context(), "claude", provider.Request{Prompt: "x"}); !errors.Is(err, egress.ErrBlocked) {
+		t.Fatal("Run not blocked", err)
+	}
 	report := nativeRun(t, m, "/private status")
-	for _, s := range []string{"상태 · strict", "차단한 요청 · 12건", "외부 모델 선택 · /auto", "외부 CLI 실행 · codex.exe", "통제하지 않음"} {
+	for _, s := range []string{"상태 · strict", "차단한 요청 · 13건", "외부 모델 선택 · /auto", "외부 CLI 실행 · codex.exe", "외부 CLI 요청 · claude", "내부 최종 차단", "통제하지 않음"} {
 		if !strings.Contains(report, s) {
 			t.Fatalf("missing %q\n%s", s, report)
 		}
@@ -83,7 +92,7 @@ func TestPrivateStrict(t *testing.T) {
 		t.Fatal("request content recorded\n" + report)
 	}
 
-	if got := nativeRun(t, m, "/private off"); !strings.Contains(got, "꺼짐") {
+	if got := nativeRun(t, m, "/private off"); !strings.Contains(got, "꺼짐") || egress.Strict() {
 		t.Fatal(got)
 	}
 	if _, err := m.ext.client.Start(provider.Command{Path: "codex"}); !errors.Is(err, errFake) {
@@ -101,6 +110,7 @@ func TestPrivateStrict(t *testing.T) {
 }
 
 func TestPrivateRemovesDesktopTools(t *testing.T) {
+	t.Cleanup(func() { egress.Set(false, nil) })
 	m := nativeChat(t)
 	if !slices.ContainsFunc(m.a.Tools, isDesktopTool) {
 		m.a.Tools = append(m.a.Tools, desktopTools(false)...)

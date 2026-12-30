@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/mcp"
 	"github.com/qqqqdh/ollacode/internal/provider"
 )
@@ -20,7 +20,7 @@ import (
 // A Go command, so a user or project skill of the same name cannot replace it.
 var privateCommand = command{"private", "외부 전송 차단 · /private strict | off | status", false, runPrivate}
 
-var errPrivate = errors.New("/private strict · 외부 전송이 차단돼 실행하지 않았습니다 · /private status")
+var errPrivate = egress.ErrBlocked
 
 type privateBlock struct {
 	at           time.Time
@@ -52,29 +52,8 @@ func (s *privateState) record(kind, target string) {
 	s.blocked = append(s.blocked, privateBlock{time.Now(), kind, target})
 }
 
-func privateCloud(model string) bool {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	return strings.HasSuffix(lower, ":cloud") || strings.HasSuffix(lower, "-cloud")
-}
-
-func privateLoopback(host string) bool {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return true // the default is http://127.0.0.1:11434
-	}
-	if !strings.Contains(host, "://") {
-		host = "http://" + host
-	}
-	u, err := url.Parse(host)
-	if err != nil {
-		return false
-	}
-	switch u.Hostname() {
-	case "127.0.0.1", "localhost", "::1":
-		return true
-	}
-	return false
-}
+func privateCloud(model string) bool   { return egress.CloudModel(model) }
+func privateLoopback(host string) bool { return egress.Loopback(host) }
 
 func runPrivate(m *chat, _ string, arg string) (tea.Cmd, error) {
 	if m.ext == nil {
@@ -159,6 +138,8 @@ func (m *chat) privateStrict(s *privateState) error {
 		s.installed = true
 	}
 	s.strict.Store(true)
+	// The same switch guards provider, Ollama, update and MCP inside internal/.
+	egress.Set(true, s.record)
 	return nil
 }
 
@@ -178,6 +159,7 @@ func (m *chat) privateOff(s *privateState) error {
 		s.desktop = false
 	}
 	s.strict.Store(false)
+	egress.Set(false, nil)
 	return nil
 }
 
@@ -187,7 +169,7 @@ var privateBlocked = map[string]string{
 	"auto": "외부 모델 선택", "trio": "외부 CLI 협업", "duo": "외부 CLI 협업", "bg": "외부 CLI 검토",
 	"live": "외부 CLI 대화", "sandbox": "외부 모델 파일 검토", "team": "외부 CLI 팀 작업",
 	"service": "백그라운드 워커", "queue": "백그라운드 워커", "pin": "MCP 도구 노출",
-	"computeruse": "외부 앱 조작",
+	"computeruse": "외부 앱 조작", "crosscheck": "외부 CLI 교차 검토",
 }
 
 // privateGate runs before every slash command. It never blocks /private itself.
@@ -233,9 +215,10 @@ func (m *chat) privateReport(s *privateState) []string {
 	}
 	lines := []string{
 		"상태 · " + state,
-		"차단 · 외부 CLI 실행(모든 경로), 외부 제공자 전환, 협업·Duo·Trio·Team·Live·Auto·Sandbox, 계정 조회·CLI 진단, MCP 연결·도구 고정, 백그라운드 워커, Computer Use(명령과 대화 도구 모두)",
+		"차단 · 외부 CLI 실행(모든 경로), 외부 제공자 전환, 협업·Duo·Trio·Team·Live·Auto·Sandbox·Crosscheck, 계정 조회·CLI 진단, MCP 연결·도구 고정, 백그라운드 워커, Computer Use(명령과 대화 도구 모두)",
+		"내부 최종 차단 · 외부 CLI 요청과 Live 메시지, 원격 Ollama·클라우드 모델 요청, 업데이트 다운로드, MCP 원격 연결·서버 실행",
 		"켜기 전 확인 · Ollama 주소가 이 컴퓨터, 클라우드 모델 아님, Live·MCP 연결·고정 도구·백그라운드 작업 없음",
-		"통제하지 않음 · 별도로 실행한 ollacode 명령(update 등), 이미 실행 중인 서비스 워커, Git 훅, 로컬 Ollama 서버 자체의 통신, OS 수준 확인은 하지 않음",
+		"통제하지 않음 · 별도 프로세스로 실행한 ollacode 명령(update 등)·이미 실행 중인 서비스 워커, Git 훅, 로컬 Ollama 서버 자체의 통신, OS 수준 확인은 하지 않음",
 		"기록 · 요청 내용은 남기지 않고 종류와 대상만 남깁니다",
 	}
 	s.mu.Lock()

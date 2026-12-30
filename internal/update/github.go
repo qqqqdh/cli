@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 )
 
@@ -75,6 +76,10 @@ func redirect(req *http.Request, via []*http.Request) error {
 func download(ctx context.Context, c *http.Client, url string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
+		return nil, err
+	}
+	// Only the host is recorded: signed asset URLs can carry credentials.
+	if err := egress.Check("업데이트 다운로드", req.URL.Host); err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Ollacode-updater")

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/qqqqdh/ollacode/internal/config"
+	"github.com/qqqqdh/ollacode/internal/egress"
 	"github.com/qqqqdh/ollacode/internal/jscompat"
 	"github.com/qqqqdh/ollacode/internal/session"
 )
@@ -284,6 +285,10 @@ func (c *Client) workspace(provider string) (string, error) {
 }
 
 func (c *Client) permit(provider string, access Access) error {
+	// Run and every Live message pass here: /private strict stops them all.
+	if err := egress.Check("외부 CLI 요청", provider); err != nil {
+		return err
+	}
 	policy, err := c.Home.Policy(provider)
 	if err == nil && policy.Denied(string(access)) {
 		err = errors.New("사용자 정책으로 차단 · " + provider + " / " + string(access))
@@ -316,6 +321,12 @@ func (c *Client) Run(ctx context.Context, provider string, r Request) (Result, e
 	if err := c.permit(provider, r.Access); err != nil {
 		return none, err
 	}
+	// /lite: the slot covers probes and the request; waiting is not timed.
+	free, err := acquire(ctx)
+	if err != nil {
+		return none, err
+	}
+	defer free()
 	prompt := session.Mask(r.Prompt)
 	command, err := c.launcher(ctx, provider, r.Access, r.Dir)
 	if err != nil {

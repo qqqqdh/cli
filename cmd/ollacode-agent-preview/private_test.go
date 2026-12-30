@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -152,22 +153,28 @@ func TestPrivateAsk(t *testing.T) {
 	if strings.Contains(panelText, "sk-1234567890abcdef123456") {
 		t.Fatalf("raw secret shown in ask panel:\n%s", panelText)
 	}
-	// Declining records rejection and does not execute.
-	m.panel.decline()
-	m.panel = nil
-	if started != 0 {
-		t.Fatal("executed after decline")
+	// Declining via Ctrl+N closes the panel, records rejection, and does not execute (#77).
+	m.Update(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
+	if m.panel != nil || started != 0 {
+		t.Fatalf("panel=%v started=%d after Ctrl+N", m.panel != nil, started)
 	}
 
-	// Approving records approval, runs the command, and records actual Start calls.
+	// Approving via Ctrl+Y records approval, runs the command, and records actual Start calls.
 	if _, err := m.dispatch("/provider codex"); err != nil {
 		t.Fatal(err)
 	}
 	if m.panel == nil || m.panel.confirm == nil {
 		t.Fatal("expected ask panel for /provider codex")
 	}
-	m.panel.confirm()
-	m.panel = nil
+	// Ctrl+Y closes the ask panel and runs /provider, which opens its own switch confirmation.
+	m.Update(tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl})
+	if m.panel == nil || !strings.HasPrefix(m.panel.title, "새 대화 · codex") {
+		t.Fatalf("expected provider switch panel after Ctrl+Y, got %+v", m.panel)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl})
+	if m.panel != nil || m.ext.source != "codex" {
+		t.Fatalf("provider switch panel=%v source=%q", m.panel != nil, m.ext.source)
+	}
 	if _, err := m.ext.client.Start(provider.Command{Path: `C:\Tools\codex.exe`}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +198,14 @@ func TestPrivateAsk(t *testing.T) {
 		t.Fatalf("raw secret leaked in status:\n%s", report)
 	}
 
-	// Switching ask -> strict -> off cleans up cleanly.
+	// Switching ask -> strict -> off cleans up cleanly (strict requires the local provider).
+	if _, err := m.dispatch("/provider ollama"); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl})
+	if m.panel != nil || m.ext.source != "ollama" {
+		t.Fatalf("switch back panel=%v source=%q", m.panel != nil, m.ext.source)
+	}
 	if got := nativeRun(t, m, "/private strict"); !strings.Contains(got, "strict 켜짐") || !egress.Strict() {
 		t.Fatal(got)
 	}
@@ -222,9 +236,15 @@ func TestPrivateAskChatAndProbe(t *testing.T) {
 	m := nativeChat(t)
 	m.ext.source = "codex"
 	var calls []*fakeAskProc
+	prompted := 0
 	m.send = func(msg tea.Msg) {
-		if a, ok := msg.(nativeApproval); ok {
-			a.answer <- reject
+		switch msg.(type) {
+		case nativeApproval, *approval:
+			m.Update(msg)
+			if m.dialog != nil || (m.panel != nil && m.panel.confirm != nil) {
+				prompted++
+				m.Update(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
+			}
 		}
 	}
 	m.ext.client.Start = func(c provider.Command) (provider.Process, error) {
@@ -251,22 +271,20 @@ func TestPrivateAskChatAndProbe(t *testing.T) {
 	if len(calls) != 0 {
 		t.Fatalf("CLI called before approval: %d", len(calls))
 	}
-	// Decline records rejection and makes 0 calls.
-	m.panel.decline()
-	m.panel = nil
-	if len(calls) != 0 {
-		t.Fatalf("CLI called after decline: %d", len(calls))
+	// Decline via real Ctrl+N key event closes panel, logs rejection, and makes 0 calls (#77).
+	m.Update(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
+	if m.panel != nil || len(calls) != 0 {
+		t.Fatalf("after Ctrl+N panel=%v calls=%d", m.panel != nil, len(calls))
 	}
 
-	// Approve executes once; --help probe must not be counted as an actual transmission (#74).
+	// Approve via real Ctrl+Y executes once; --help probe must not be counted as an actual transmission (#74).
 	m.setDraft("일반 요청")
 	if cmd := m.submit(false); cmd != nil {
 		t.Fatal("chat started before approval")
 	}
-	cmd := m.panel.confirm()
-	m.panel = nil
-	if cmd == nil {
-		t.Fatal("approved chat did not start")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl})
+	if m.panel != nil || cmd == nil {
+		t.Fatalf("approved chat panel=%v cmd=%v", m.panel != nil, cmd != nil)
 	}
 	msg := cmd()
 	m.Update(msg)
@@ -276,7 +294,7 @@ func TestPrivateAskChatAndProbe(t *testing.T) {
 		t.Fatalf("unexpected counts (probe likely miscounted):\n%s", report)
 	}
 
-	// Direct queued turn bypassing submit() is still gated in wrapAsk and blocked on reject.
+	// Direct queued turn bypassing submit() shows turn approval dialog and blocks on Ctrl+N (#76).
 	beforeCalls := len(calls)
 	if err := m.turns.Submit("직접 큐잉 요청", false); err != nil {
 		t.Fatal(err)
@@ -285,7 +303,79 @@ func TestPrivateAskChatAndProbe(t *testing.T) {
 		msg := cmd()
 		m.Update(msg)
 	}
-	if len(calls) != beforeCalls {
-		t.Fatalf("direct queued turn bypassed ask gate: %d -> %d", beforeCalls, len(calls))
+	if prompted != 1 || len(calls) != beforeCalls {
+		t.Fatalf("queued turn approval failed: prompted=%d calls=%d->%d", prompted, beforeCalls, len(calls))
+	}
+}
+
+func TestPrivateAskSkillAndDismiss(t *testing.T) {
+	t.Cleanup(func() { egress.Set(false, nil) })
+	dir, err := filepath.Abs("../../skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := skillChat(t, dir)
+	m.ext.source = "codex"
+	var calls []*fakeAskProc
+	var approveNext bool
+	prompted := 0
+	m.send = func(msg tea.Msg) {
+		switch msg.(type) {
+		case nativeApproval, *approval:
+			m.Update(msg)
+			if m.dialog != nil {
+				prompted++
+				key := 'n'
+				if approveNext {
+					key = 'y'
+				}
+				m.Update(tea.KeyPressMsg{Code: key, Mod: tea.ModCtrl})
+			}
+		}
+	}
+	m.ext.client.Start = func(c provider.Command) (provider.Process, error) {
+		p := &fakeAskProc{done: make(chan struct{}), help: slices.Contains(c.Args, "--help")}
+		calls = append(calls, p)
+		return p, nil
+	}
+	if got := nativeRun(t, m, "/private ask"); !strings.Contains(got, "ask 켜짐") {
+		t.Fatal(got)
+	}
+
+	// Esc dismisses the ask confirmation panel and records rejection (#77).
+	m.setDraft("취소할 채팅")
+	if cmd := m.submit(false); cmd != nil {
+		t.Fatal("chat started before approval")
+	}
+	if m.panel == nil || m.panel.decline == nil {
+		t.Fatal("expected ask panel")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.panel != nil || len(calls) != 0 {
+		t.Fatalf("after Esc panel=%v calls=%d", m.panel != nil, len(calls))
+	}
+
+	// Skill dispatch (/learn) shows turn approval dialog and blocks on Ctrl+N (#76).
+	approveNext = false
+	m.setDraft("/learn QA_SAMPLE")
+	if cmd := m.submit(false); cmd != nil {
+		m.Update(cmd())
+	}
+	if prompted != 1 || len(calls) != 0 {
+		t.Fatalf("skill reject: prompted=%d calls=%d", prompted, len(calls))
+	}
+
+	// Skill dispatch (/learn) approved via Ctrl+Y runs the external CLI once (#76).
+	approveNext = true
+	m.setDraft("/learn QA_SAMPLE")
+	if cmd := m.submit(false); cmd != nil {
+		m.Update(cmd())
+	}
+	if prompted != 2 || len(calls) != 2 || !strings.Contains(calls[1].String(), "QA_SAMPLE") {
+		t.Fatalf("skill approve: prompted=%d calls=%d", prompted, len(calls))
+	}
+	report := nativeRun(t, m, "/private status")
+	if !strings.Contains(report, "건별 승인 기록 · 승인 1건 · 거절 2건 · 실제 전송 1건") {
+		t.Fatalf("unexpected status report:\n%s", report)
 	}
 }

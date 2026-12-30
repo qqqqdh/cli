@@ -246,7 +246,7 @@ func (m *chat) wrapAsk(ask askFunc) askFunc {
 		if x.privacy().ask.Load() {
 			if target := m.privateExternalTarget(); target != "" && !x.privacy().consumeChatApproval(t.Text) {
 				masked := jscompat.OneLine(session.Mask(strings.TrimSpace(t.Text)), 240)
-				if !m.confirmWork(t.Context, "/private ask · 외부 대화 전송 승인 ("+target+")", "목적지 · "+target+"\n가린 내용 · "+masked) {
+				if !m.confirmTurn(t, "/private ask · 외부 대화 전송 승인 ("+target+")", "목적지 · "+target+"\n가린 내용 · "+masked) {
 					x.privacy().recordEvent("거절", "일반 대화", target)
 					return "", context.Canceled
 				}

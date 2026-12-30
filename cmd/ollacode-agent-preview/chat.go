@@ -467,6 +467,11 @@ func (m *chat) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			confirm := m.panel.confirm
 			m.panel = nil
 			return m, confirm()
+		} else if v.String() == "ctrl+n" && m.panel != nil && m.panel.decline != nil {
+			decline := m.panel.decline
+			m.panel = nil
+			decline()
+			return m, nil
 		} else if m.navigationKey(v) {
 			return m, nil
 		}

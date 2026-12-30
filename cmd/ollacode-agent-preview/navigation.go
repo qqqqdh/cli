@@ -186,7 +186,11 @@ func (m *chat) pageKey(k string) bool {
 		if d := m.panel.diff; d != nil {
 			d.cancel()
 		}
+		decline := m.panel.decline
 		m.panel = nil
+		if decline != nil {
+			decline()
+		}
 		return k != "ctrl+d" && k != "ctrl+x"
 	}
 	p, n := m.panel, m.pageSize()

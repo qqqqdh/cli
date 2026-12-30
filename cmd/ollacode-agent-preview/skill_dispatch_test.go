@@ -32,7 +32,7 @@ func TestSkillSlashDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"prove", "impact", "handoff", "debug"} {
+	for _, name := range []string{"prove", "impact", "handoff", "learn", "replay", "autotest", "debug"} {
 		t.Run(name, func(t *testing.T) {
 			m := skillChat(t, dir)
 			m.setDraft("/" + name + " QA_MARK")

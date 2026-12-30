@@ -54,14 +54,11 @@ func TestPrivateStrict(t *testing.T) {
 	refuse("cloud model", func() { m.a.Model = "gpt-oss:120b-cloud" }, func() { m.a.Model = model })
 	refuse("pinned MCP tool", func() { m.ext.pins["mcp__a__b"] = mcp.Found{} }, func() { delete(m.ext.pins, "mcp__a__b") })
 	refuse("running task", func() { m.task = func() {} }, func() { m.task = nil })
-	if _, err := m.dispatch("/private ask"); err == nil {
-		t.Fatal("ask accepted")
-	}
 
 	if got := nativeRun(t, m, "/private strict"); !strings.Contains(got, "strict 켜짐") {
 		t.Fatal(got)
 	}
-	for _, input := range []string{"/auto 비밀 내용 secret-42", "/provider codex", "/duo plan x", "/team auto x", "/mcp connect web", "/model gpt-oss:120b-cloud", "/computeruse 메모장 창에서 확인 클릭", "/accounts", "/doctor", "/mode 협업", "/pin a/b"} {
+	for _, input := range []string{"/auto 비밀 내용 secret-42", "/provider codex", "/duo plan x", "/team auto x", "/mcp connect web", "/model gpt-oss:120b-cloud", "/computeruse 메모장 창에서 확인 클릭", "/accounts", "/doctor", "/mode 협업", "/pin a/b", "/duel --with claude,codex 목표"} {
 		if _, err := m.dispatch(input); err == nil || !strings.Contains(err.Error(), "/private strict") {
 			t.Fatalf("%s: %v", input, err)
 		}
@@ -83,7 +80,7 @@ func TestPrivateStrict(t *testing.T) {
 		t.Fatal("Run not blocked", err)
 	}
 	report := nativeRun(t, m, "/private status")
-	for _, s := range []string{"상태 · strict", "차단한 요청 · 13건", "외부 모델 선택 · /auto", "외부 CLI 실행 · codex.exe", "외부 CLI 요청 · claude", "내부 최종 차단", "통제하지 않음"} {
+	for _, s := range []string{"상태 · strict", "차단한 요청 · 14건", "외부 모델 선택 · /auto", "외부 CLI 독립 구현 비교 · /duel", "외부 CLI 실행 · codex.exe", "외부 CLI 요청 · claude", "내부 최종 차단", "통제하지 않음"} {
 		if !strings.Contains(report, s) {
 			t.Fatalf("missing %q\n%s", s, report)
 		}
@@ -125,5 +122,78 @@ func TestPrivateRemovesDesktopTools(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(slices.Clone(m.a.Tools), func(t agent.Tool) bool { return !isDesktopTool(t) })); n != 0 && n != len(desktopTools(false)) {
 		t.Fatal("duplicated tools", n)
+	}
+}
+
+func TestPrivateAsk(t *testing.T) {
+	t.Cleanup(func() { egress.Set(false, nil) })
+	m := nativeChat(t)
+	started := 0
+	m.ext.client.Start = func(provider.Command) (provider.Process, error) {
+		started++
+		return nil, nil
+	}
+	if got := nativeRun(t, m, "/private ask"); !strings.Contains(got, "ask 켜짐") {
+		t.Fatal(got)
+	}
+	// Dispatching a gated command opens a confirmation panel with masked arguments.
+	if _, err := m.dispatch("/auto 요청 api_key=sk-1234567890abcdef123456"); err != nil {
+		t.Fatal(err)
+	}
+	if m.panel == nil || m.panel.confirm == nil || m.panel.decline == nil {
+		t.Fatal("expected ask confirmation panel")
+	}
+	panelText := strings.Join(m.panel.lines, "\n")
+	if !strings.Contains(panelText, "목적지 · /auto") || !strings.Contains(panelText, "[REDACTED]") {
+		t.Fatalf("panel missing destination or redaction:\n%s", panelText)
+	}
+	if strings.Contains(panelText, "sk-1234567890abcdef123456") {
+		t.Fatalf("raw secret shown in ask panel:\n%s", panelText)
+	}
+	// Declining records rejection and does not execute.
+	m.panel.decline()
+	m.panel = nil
+	if started != 0 {
+		t.Fatal("executed after decline")
+	}
+
+	// Approving records approval, runs the command, and records actual Start calls.
+	if _, err := m.dispatch("/provider codex"); err != nil {
+		t.Fatal(err)
+	}
+	if m.panel == nil || m.panel.confirm == nil {
+		t.Fatal("expected ask panel for /provider codex")
+	}
+	m.panel.confirm()
+	m.panel = nil
+	if _, err := m.ext.client.Start(provider.Command{Path: `C:\Tools\codex.exe`}); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 {
+		t.Fatalf("expected 1 start, got %d", started)
+	}
+
+	report := nativeRun(t, m, "/private status")
+	for _, want := range []string{
+		"상태 · ask",
+		"건별 승인 기록 · 승인 1건 · 거절 1건 · 실제 전송 1건",
+		"[거절] 외부 모델 선택 · /auto",
+		"[승인] 외부 제공자 전환 · /provider",
+		"[실제 전송] 외부 CLI 실행 · codex.exe",
+	} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("missing %q in:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "sk-1234567890abcdef123456") {
+		t.Fatalf("raw secret leaked in status:\n%s", report)
+	}
+
+	// Switching ask -> strict -> off cleans up cleanly.
+	if got := nativeRun(t, m, "/private strict"); !strings.Contains(got, "strict 켜짐") || !egress.Strict() {
+		t.Fatal(got)
+	}
+	if got := nativeRun(t, m, "/private off"); !strings.Contains(got, "꺼짐") || egress.Strict() {
+		t.Fatal(got)
 	}
 }

@@ -31,6 +31,15 @@ func (m *chat) dispatch(text string) (tea.Cmd, error) {
 	if err := m.privateGate(name, arg); err != nil {
 		return nil, err
 	}
+	if cmd, handled := m.privateAskGate(name, arg, func() (tea.Cmd, error) {
+		return m.execCommand(c, name, arg)
+	}); handled {
+		return cmd, nil
+	}
+	return m.execCommand(c, name, arg)
+}
+
+func (m *chat) execCommand(c *command, name, arg string) (tea.Cmd, error) {
 	if m.ext != nil && m.ext.source != "ollama" && (name == "model" || name == "models" || name == "compact" || name == "think" || name == "image") {
 		return nil, errors.New("로컬 모델 전용 명령입니다. /provider ollama 로 전환하세요.")
 	}

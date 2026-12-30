@@ -101,7 +101,7 @@ func init() {
 var previewCommands []*command
 
 func init() {
-	previewCommands = []*command{&windevCommand, &privateCommand, &crosscheckCommand, &liteCommand, &routeCommand, &macroCommand}
+	previewCommands = []*command{&windevCommand, &privateCommand, &crosscheckCommand, &liteCommand, &routeCommand, &macroCommand, &hwpCommand, &duelCommand}
 }
 
 // /sessions is a preview-only shortcut. It must not change the JS index.

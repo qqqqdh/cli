@@ -361,6 +361,7 @@ func (m *chat) runDesktopPlan(t *agent.Turn, physical bool, emit func(string, st
 	if reuse && !hit && binding != nil && err == nil && n == len(plan.Actions) && ctx.Err() == nil {
 		m.rememberDesktop(key, goal, binding, plan)
 	}
+	m.recordDesktopRun(ctx, plan, physical, n, err)
 	if local {
 		body = "로컬 실행 · 모델 호출 0회 · " + body
 		status := "전송"
